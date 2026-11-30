@@ -62,6 +62,26 @@ func TestPickBotPersonaName(t *testing.T) {
 	}
 }
 
+func TestLooksLikeQuestion(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"Does Max Estates sell commercial buildings?", true},
+		{"Does Max Estates sell commercial buildings", true}, // "Does" opener, no "?"
+		{"What is the price of Estate 128", true},
+		{"show me commercial options", false},
+		{"Commercial", false},
+		{"I want to see residential projects", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := looksLikeQuestion(c.text); got != c.want {
+			t.Errorf("looksLikeQuestion(%q) = %v, want %v", c.text, got, c.want)
+		}
+	}
+}
+
 func TestLeadNameRe(t *testing.T) {
 	cases := []struct {
 		text string

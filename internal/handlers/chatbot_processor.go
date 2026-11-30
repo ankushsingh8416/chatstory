@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/contactutil"
@@ -939,6 +940,15 @@ func containsKeywordWord(messageLower, keyword string) bool {
 // only matters when no flow is currently active (checked by the caller),
 // so it never interrupts a session mid-flow.
 func (a *App) matchFlowIntentButton(orgID uuid.UUID, messageText string) (flow *models.ChatbotFlow, nodeID string, buttonID string) {
+	// A factually-phrased question ("Does Max Estates sell commercial
+	// buildings?") just happening to contain a button's intent keyword
+	// ("commercial") shouldn't jump straight to that button's menu instead
+	// of actually answering — let AI answer it; intent-routing is for
+	// "show me X" style requests, not questions.
+	if looksLikeQuestion(messageText) {
+		return nil, "", ""
+	}
+
 	flows, err := a.getChatbotFlowsCached(orgID)
 	if err != nil {
 		a.Log.Error("Failed to fetch chatbot flows", "error", err)
@@ -980,6 +990,41 @@ func (a *App) matchFlowIntentButton(orgID uuid.UUID, messageText string) (flow *
 	}
 
 	return nil, "", ""
+}
+
+// questionLeadWords are whole-word openers that mark a message as a factual
+// question rather than a "show me X" request — used by matchFlowIntentButton
+// to tell "Does Max Estates sell commercial buildings?" apart from "show me
+// commercial options" even though both contain "commercial".
+var questionLeadWords = []string{
+	"does", "do", "is", "are", "can", "could", "will", "would", "has", "have",
+	"what", "how", "who", "when", "where", "why", "which",
+}
+
+// looksLikeQuestion reports whether a message reads as a factual question
+// (ends with "?", or opens with a question word) rather than a request to
+// be shown something.
+func looksLikeQuestion(message string) bool {
+	trimmed := strings.TrimSpace(message)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasSuffix(trimmed, "?") {
+		return true
+	}
+	words := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return !unicode.IsLetter(r)
+	})
+	if len(words) == 0 {
+		return false
+	}
+	firstWord := strings.ToLower(words[0])
+	for _, w := range questionLeadWords {
+		if firstWord == w {
+			return true
+		}
+	}
+	return false
 }
 
 // humanAgentPhrases are whole-word/phrase matches that mean "I want a
