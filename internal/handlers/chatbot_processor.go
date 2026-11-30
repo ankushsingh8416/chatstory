@@ -277,6 +277,24 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// Get or create active session for this contact
 	session, isNewSession := a.getOrCreateSession(account.OrganizationID, contact.ID, account.Name, msg.From, settings.SessionTimeoutMins)
 
+	// isNewSession is true both for a genuinely first-ever contact AND for
+	// the session created right after a flow naturally completed (e.g. the
+	// lead form's closing message) — getOrCreateSession only checks for an
+	// *active* session, and a completed one doesn't count. Without this
+	// distinction, the wildcard flow trigger and greeting would re-fire on
+	// the very next message after someone just finished the lead-capture
+	// flow, restarting the whole welcome menu mid-conversation. Only treat
+	// it as "first message" for those two purposes when this contact has no
+	// prior session at all.
+	firstEverContact := isNewSession
+	if isNewSession {
+		var priorSessions int64
+		a.DB.Model(&models.ChatbotSession{}).
+			Where("contact_id = ? AND id != ?", contact.ID, session.ID).
+			Count(&priorSessions)
+		firstEverContact = priorSessions == 0
+	}
+
 	// Log incoming message to session
 	a.logSessionMessage(session.ID, models.DirectionIncoming, messageText, "keyword_check")
 
@@ -352,7 +370,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	}
 
 	// Try to match flow trigger keywords first (before greeting to avoid duplicate messages)
-	if flow := a.matchFlowTrigger(account.OrganizationID, messageText, isNewSession); flow != nil {
+	if flow := a.matchFlowTrigger(account.OrganizationID, messageText, firstEverContact); flow != nil {
 		if flow.Graph == nil {
 			a.Log.Error("Triggered chatbot flow has no v2 graph; ignoring", "flow", flow.ID)
 			return
@@ -371,7 +389,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	}
 
 	// Send greeting message for new sessions (only if no flow was triggered)
-	if isNewSession && settings.DefaultResponse != "" {
+	if firstEverContact && settings.DefaultResponse != "" {
 		a.Log.Info("New session - sending greeting message", "contact", contact.PhoneNumber)
 		greetingText := processTemplate(settings.DefaultResponse, session.SessionData)
 		if len(settings.GreetingButtons) > 0 {
