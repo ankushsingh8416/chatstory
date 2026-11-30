@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -372,6 +373,7 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// Send greeting message for new sessions (only if no flow was triggered)
 	if isNewSession && settings.DefaultResponse != "" {
 		a.Log.Info("New session - sending greeting message", "contact", contact.PhoneNumber)
+		greetingText := processTemplate(settings.DefaultResponse, session.SessionData)
 		if len(settings.GreetingButtons) > 0 {
 			greetingButtons := make([]map[string]any, 0)
 			for _, btn := range settings.GreetingButtons {
@@ -380,20 +382,20 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 				}
 			}
 			if len(greetingButtons) > 0 {
-				if err := a.sendAndSaveInteractiveButtons(account, contact, settings.DefaultResponse, greetingButtons); err != nil {
+				if err := a.sendAndSaveInteractiveButtons(account, contact, greetingText, greetingButtons); err != nil {
 					a.Log.Error("Failed to send greeting buttons", "error", err, "contact", contact.PhoneNumber)
 				}
 			} else {
-				if err := a.sendAndSaveTextMessage(account, contact, settings.DefaultResponse); err != nil {
+				if err := a.sendAndSaveTextMessage(account, contact, greetingText); err != nil {
 					a.Log.Error("Failed to send greeting message", "error", err, "contact", contact.PhoneNumber)
 				}
 			}
 		} else {
-			if err := a.sendAndSaveTextMessage(account, contact, settings.DefaultResponse); err != nil {
+			if err := a.sendAndSaveTextMessage(account, contact, greetingText); err != nil {
 				a.Log.Error("Failed to send greeting message", "error", err, "contact", contact.PhoneNumber)
 			}
 		}
-		a.logSessionMessage(session.ID, models.DirectionOutgoing, settings.DefaultResponse, "greeting")
+		a.logSessionMessage(session.ID, models.DirectionOutgoing, greetingText, "greeting")
 		return // After greeting, don't process further for new sessions
 	}
 
@@ -767,6 +769,25 @@ func (a *App) sendAndSaveFlowMessage(account *models.WhatsAppAccount, contact *m
 
 // getOrCreateSession finds an active session or creates a new one
 // Returns the session and a boolean indicating if it's a new session
+// botPersonaNames is the pool a new session's {{bot_name}} is drawn from —
+// picked once per session so the chatbot introduces itself consistently
+// for that whole conversation, but as a different name across conversations.
+var botPersonaNames = []string{"Rahul", "Raj", "Kabir", "Aditya", "Neha", "Mansi", "Nikita", "Sneha"}
+
+func pickBotPersonaName() string {
+	return botPersonaNames[rand.Intn(len(botPersonaNames))]
+}
+
+// personaSystemPrompt renders {{bot_name}} (and any other session variable)
+// into the configured AI system prompt, so "introduce yourself as
+// {{bot_name}}" resolves to whichever name this session was assigned.
+func personaSystemPrompt(raw string, session *models.ChatbotSession) string {
+	if session == nil {
+		return raw
+	}
+	return processTemplate(raw, session.SessionData)
+}
+
 func (a *App) getOrCreateSession(orgID, contactID uuid.UUID, accountName, phoneNumber string, timeoutMins int) (*models.ChatbotSession, bool) {
 	now := time.Now()
 
@@ -790,7 +811,7 @@ func (a *App) getOrCreateSession(orgID, contactID uuid.UUID, accountName, phoneN
 		WhatsAppAccount: accountName,
 		PhoneNumber:     phoneNumber,
 		Status:          models.SessionStatusActive,
-		SessionData:     models.JSONB{},
+		SessionData:     models.JSONB{"bot_name": pickBotPersonaName()},
 		StartedAt:       now,
 		LastActivityAt:  now,
 	}
@@ -1353,7 +1374,7 @@ func (a *App) generateOpenAIResponse(settings *models.ChatbotSettings, session *
 	messages := []map[string]string{}
 
 	// Build system prompt with context
-	systemPrompt := settings.AI.SystemPrompt
+	systemPrompt := personaSystemPrompt(settings.AI.SystemPrompt, session)
 	if contextData != "" {
 		if systemPrompt != "" {
 			systemPrompt = systemPrompt + "\n\n" + contextData
@@ -1485,7 +1506,7 @@ func (a *App) generateAnthropicResponse(settings *models.ChatbotSettings, sessio
 	}
 
 	// Build system prompt with context
-	systemPrompt := settings.AI.SystemPrompt
+	systemPrompt := personaSystemPrompt(settings.AI.SystemPrompt, session)
 	if contextData != "" {
 		if systemPrompt != "" {
 			systemPrompt = systemPrompt + "\n\n" + contextData
@@ -1595,7 +1616,7 @@ func (a *App) generateGoogleResponse(settings *models.ChatbotSettings, session *
 	}
 
 	// Build system prompt with context
-	systemPrompt := settings.AI.SystemPrompt
+	systemPrompt := personaSystemPrompt(settings.AI.SystemPrompt, session)
 	if contextData != "" {
 		if systemPrompt != "" {
 			systemPrompt = systemPrompt + "\n\n" + contextData

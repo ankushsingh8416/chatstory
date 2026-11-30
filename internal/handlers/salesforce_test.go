@@ -49,6 +49,19 @@ func TestNormalizeProjectName(t *testing.T) {
 	}
 }
 
+func TestPickBotPersonaName(t *testing.T) {
+	allowed := make(map[string]bool, len(botPersonaNames))
+	for _, n := range botPersonaNames {
+		allowed[n] = true
+	}
+	for i := 0; i < 50; i++ {
+		got := pickBotPersonaName()
+		if !allowed[got] {
+			t.Errorf("pickBotPersonaName() = %q, not in botPersonaNames", got)
+		}
+	}
+}
+
 func TestLeadNameRe(t *testing.T) {
 	cases := []struct {
 		text string
