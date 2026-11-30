@@ -352,33 +352,7 @@ func (a *App) TestDataConnection(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Data connection not found", nil, "")
 	}
 
-	store, err := vectorstore.NewStore(conn, a.Config.App.EncryptionKey, a.HTTPClient)
-	if err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, err.Error(), nil, "")
-	}
-
-	ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
-	defer cancel()
-
-	testErr := store.Ping(ctx)
-
-	now := time.Now()
-	conn.LastTestedAt = &now
-	if testErr != nil {
-		conn.Status = models.DataConnectionStatusFailed
-		conn.LastTestError = testErr.Error()
-	} else {
-		conn.Status = models.DataConnectionStatusOK
-		conn.LastTestError = ""
-	}
-
-	if err := a.DB.Model(&models.DataConnection{}).Where("id = ?", conn.ID).Updates(map[string]any{
-		"status":          conn.Status,
-		"last_tested_at":  conn.LastTestedAt,
-		"last_test_error": conn.LastTestError,
-	}).Error; err != nil {
-		a.Log.Error("Failed to save connection test result", "error", err)
-	}
+	testErr := a.pingAndRecordDataConnection(r.RequestCtx, &conn)
 
 	a.logAudit(orgID, userID, models.ResourceDataConnections, conn.ID, models.AuditActionUpdated,
 		nil, map[string]any{"action": "test", "status": conn.Status})
@@ -393,4 +367,47 @@ func (a *App) TestDataConnection(r *fastglue.Request) error {
 		"status":  conn.Status,
 		"message": "Connection successful",
 	})
+}
+
+// pingAndRecordDataConnection runs the same connectivity check TestDataConnection
+// exposes over the API, persists the result onto conn, and returns the ping
+// error (if any) so callers can log it without re-deriving it from conn.Status.
+// Shared by the manual "Test Connection" button and the periodic health-check
+// processor so both paths can never drift apart.
+func (a *App) pingAndRecordDataConnection(ctx context.Context, conn *models.DataConnection) error {
+	store, err := vectorstore.NewStore(*conn, a.Config.App.EncryptionKey, a.HTTPClient)
+	if err != nil {
+		conn.Status = models.DataConnectionStatusFailed
+		conn.LastTestError = err.Error()
+		now := time.Now()
+		conn.LastTestedAt = &now
+		a.saveDataConnectionTestResult(conn)
+		return err
+	}
+
+	pingCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	testErr := store.Ping(pingCtx)
+
+	now := time.Now()
+	conn.LastTestedAt = &now
+	if testErr != nil {
+		conn.Status = models.DataConnectionStatusFailed
+		conn.LastTestError = testErr.Error()
+	} else {
+		conn.Status = models.DataConnectionStatusOK
+		conn.LastTestError = ""
+	}
+	a.saveDataConnectionTestResult(conn)
+	return testErr
+}
+
+func (a *App) saveDataConnectionTestResult(conn *models.DataConnection) {
+	if err := a.DB.Model(&models.DataConnection{}).Where("id = ?", conn.ID).Updates(map[string]any{
+		"status":          conn.Status,
+		"last_tested_at":  conn.LastTestedAt,
+		"last_test_error": conn.LastTestError,
+	}).Error; err != nil {
+		a.Log.Error("Failed to save connection test result", "error", err, "connection_id", conn.ID)
+	}
 }

@@ -284,6 +284,14 @@ func runServer(args []string) {
 	go slaProcessor.Start(slaCtx)
 	lo.Info("SLA processor started")
 
+	// Start data connection health checker (re-tests every org's Qdrant/
+	// Postgres connections hourly, so a broken/repointed connection shows up
+	// without anyone clicking "Test Connection" manually)
+	dataConnHealthChecker := handlers.NewDataConnectionHealthChecker(app, time.Hour)
+	dataConnHealthCtx, dataConnHealthCancel := context.WithCancel(context.Background())
+	go dataConnHealthChecker.Start(dataConnHealthCtx)
+	lo.Info("Data connection health checker started")
+
 	// Start embedded workers
 	var workers []*worker.Worker
 	var workerCancel context.CancelFunc
@@ -328,6 +336,12 @@ func runServer(args []string) {
 	slaCancel()
 	slaProcessor.Stop()
 	lo.Info("SLA processor stopped")
+
+	// Stop data connection health checker
+	lo.Info("Stopping data connection health checker...")
+	dataConnHealthCancel()
+	dataConnHealthChecker.Stop()
+	lo.Info("Data connection health checker stopped")
 
 	// Stop workers first
 	if workerCancel != nil {
