@@ -360,10 +360,11 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 		session.CurrentFlowID = &flow.ID
 		session.CurrentStep = resumeNode
 		session.StepRetries = 0
-		session.SessionData = models.JSONB{
-			"_flow_id":   flow.ID.String(),
-			"_flow_name": flow.Name,
+		if session.SessionData == nil {
+			session.SessionData = models.JSONB{}
 		}
+		session.SessionData["_flow_id"] = flow.ID.String()
+		session.SessionData["_flow_name"] = flow.Name
 		if err := a.runChatGraph(account, contact, session, flow, "", resumeButton, nil, msg.ID); err != nil {
 			a.Log.Error("Chat graph runner failed at intent-routed flow start", "error", err, "session", session.ID, "flow", flow.ID)
 		}
@@ -379,10 +380,11 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 		session.CurrentFlowID = &flow.ID
 		session.CurrentStep = ""
 		session.StepRetries = 0
-		session.SessionData = models.JSONB{
-			"_flow_id":   flow.ID.String(),
-			"_flow_name": flow.Name,
+		if session.SessionData == nil {
+			session.SessionData = models.JSONB{}
 		}
+		session.SessionData["_flow_id"] = flow.ID.String()
+		session.SessionData["_flow_name"] = flow.Name
 		if err := a.runChatGraph(account, contact, session, flow, messageText, buttonID, flowResponseData, msg.ID); err != nil {
 			a.Log.Error("Chat graph runner failed at flow start", "error", err, "session", session.ID, "flow", flow.ID)
 		}
