@@ -304,6 +304,13 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// act like an agent who'd pick that up, not one who waits for the form.
 	a.maybeSyncLeadFromFreeText(account, contact, session, messageText)
 
+	// An AI-only conversation (never touching a flow's project-selection
+	// buttons) still often names the project early — "tell me about The
+	// Bungalows" — several turns before any contact details come in. Catch
+	// that mention now so the lead eventually captured from this session
+	// isn't tagged project-less.
+	a.detectProjectInterest(session, messageText)
+
 	// Check for transfer keyword BEFORE sending greeting (transfer takes priority)
 	keywordResponse, keywordMatched := a.matchKeywordRules(account.OrganizationID, account.Name, messageText)
 	if keywordMatched && keywordResponse.ResponseType == models.ResponseTypeTransfer {

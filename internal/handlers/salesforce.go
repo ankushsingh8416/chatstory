@@ -222,6 +222,32 @@ func normalizeProjectName(raw string) string {
 	return clean
 }
 
+// detectProjectInterest scans ordinary chat text for a mention of a known
+// project — a customer chatting with AI alone (never touching a flow's
+// project-selection buttons) still routinely names the project early
+// ("tell me about The Bungalows"), several turns before any contact detail
+// comes in. Recording it now means a lead captured later from this same
+// session isn't tagged project-less. No-ops once a project is already set,
+// so an earlier, more specific mention always wins.
+func (a *App) detectProjectInterest(session *models.ChatbotSession, messageText string) {
+	if existing, _ := session.SessionData["project"].(string); existing != "" {
+		return
+	}
+	messageLower := strings.ToLower(messageText)
+	for alias, sfName := range salesforceProjectNames {
+		if containsKeywordWord(messageLower, alias) {
+			if session.SessionData == nil {
+				session.SessionData = models.JSONB{}
+			}
+			session.SessionData["project"] = sfName
+			if err := a.persistChatSession(session); err != nil {
+				a.Log.Error("Failed to persist detected project interest", "error", err, "session", session.ID)
+			}
+			return
+		}
+	}
+}
+
 // maybeSyncLeadFromFreeText watches ordinary chat text (not just structured
 // WhatsApp Flow submissions) for a phone number — a customer who just types
 // "9876543210, I'm Rahul" is still a lead, same as one who filled the form.
