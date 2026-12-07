@@ -352,6 +352,17 @@ func (a *App) processIncomingMessage(phoneNumberID string, msg IncomingTextMessa
 		}
 	}()
 
+	// A panic gets logged above, but a plain hang (stuck DB/HTTP call, pool
+	// exhaustion, etc.) previously vanished silently — no reply, no error,
+	// nothing to grep for. This can't cancel the stuck goroutine (Go has no
+	// forced cancellation), but it guarantees a loud, greppable log line
+	// naming the exact contact/message the moment it's clear something is
+	// stuck, instead of the incident being unobservable after the fact.
+	hangTimer := time.AfterFunc(60*time.Second, func() {
+		a.Log.Error("processIncomingMessage still running after 60s — possible hang", "phone_id", phoneNumberID, "message_id", msg.ID, "from", msg.From)
+	})
+	defer hangTimer.Stop()
+
 	// Check for duplicate message - Meta sometimes sends the same message multiple times
 	if msg.ID != "" {
 		var existingMsg models.Message
