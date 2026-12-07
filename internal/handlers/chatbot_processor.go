@@ -1190,6 +1190,20 @@ func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, us
 		return ""
 	}
 
+	// A bare follow-up like "where did you get that figure?" embeds poorly
+	// on its own — it shares almost no vocabulary with the fact it's asking
+	// about. Folding in the last thing the bot said gives the embedding
+	// something concrete (project name, numbers) to match against, so the
+	// same chunk that grounded the original answer is retrieved again.
+	kbQuery := userMessage
+	if session != nil {
+		for _, m := range a.getSessionHistory(session.ID, 6) {
+			if m.Direction == models.DirectionOutgoing && m.Message != "" {
+				kbQuery = m.Message + "\n" + userMessage
+			}
+		}
+	}
+
 	var contextParts []string
 
 	for _, ctx := range contexts {
@@ -1219,7 +1233,7 @@ func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, us
 		case models.ContextTypeKnowledgeBase:
 			content = ctx.StaticContent
 
-			kbContent, err := a.fetchKnowledgeBaseContext(orgID, ctx.ApiConfig, userMessage)
+			kbContent, err := a.fetchKnowledgeBaseContext(orgID, ctx.ApiConfig, kbQuery)
 			if err != nil {
 				a.Log.Error("Failed to fetch knowledge base context", "context_name", ctx.Name, "error", err)
 			} else if kbContent != "" {
