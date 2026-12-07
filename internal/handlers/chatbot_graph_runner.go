@@ -180,7 +180,11 @@ func (a *App) runChatGraph(
 
 		next := graph.ResolveEdge(node.ID, res.outcome)
 		if next == "" {
-			// No matching edge → terminal.
+			// No matching edge → terminal. This ends the flow with no
+			// outgoing message of its own, so log it — otherwise a node
+			// that silently produces no text (e.g. a misconfigured
+			// message node) ends a conversation leaving zero trace.
+			a.Log.Info("chat graph reached terminal node", "session", session.ID, "node_id", node.ID, "outcome", res.outcome, "flow", flow.ID)
 			session.Status = models.SessionStatusCompleted
 			return a.persistChatSession(session)
 		}
@@ -236,7 +240,7 @@ func (a *App) executeChatNode(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 // execChatMessage sends a text message and falls through. The message
 // body is rendered with processTemplate against SessionData so authors
 // can interpolate captured variables (e.g. "Hi {{customer_name}}").
-// Config: { "message": "..." } or "text" for compatibility.
+// Config: { "body": "..." }, or "message"/"text" for compatibility.
 func (a *App) execChatMessage(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, error) {
 	// A plain message node is also a valid place for a flow to end a lead
 	// capture without handing off to a human (see maybeSyncLeadFromSessionData
@@ -244,7 +248,7 @@ func (a *App) execChatMessage(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 	// stay active afterward instead of pausing for an agent).
 	a.maybeSyncLeadFromSessionData(ctx)
 
-	text := stringFromConfig(node.Config, "message", "text")
+	text := stringFromConfig(node.Config, "body", "message", "text")
 	if text == "" {
 		return nodeOutcome{outcome: "default"}, nil
 	}
