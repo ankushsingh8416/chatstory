@@ -8,7 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { Trash2, Plus } from 'lucide-vue-next'
+import { Trash2, Plus, GripVertical } from 'lucide-vue-next'
+import draggable from 'vuedraggable'
 
 const props = defineProps<{
   node: ChatNode
@@ -122,6 +123,13 @@ function removeButton(idx: number) {
   buttons.splice(idx, 1)
   updateConfig('buttons', buttons)
 }
+
+// v-model sink for drag-and-drop reordering — reads from config, writes
+// the reordered array straight back through updateConfig.
+const buttonsList = computed<any[]>({
+  get: () => config.value.buttons || [],
+  set: (val) => updateConfig('buttons', val),
+})
 
 const hasReplyButtons = computed(() =>
   (config.value.buttons || []).some((b: any) => !b.type || b.type === 'reply'),
@@ -344,41 +352,53 @@ const typeLabel: Record<string, string> = {
             <Plus class="h-3 w-3 mr-0.5" /> Phone
           </Button>
         </div>
-        <div v-for="(btn, idx) in (config.buttons || [])" :key="btn.id || idx" class="p-2 border rounded-md space-y-2 bg-muted/30">
-          <div class="flex items-center gap-1">
-            <span class="text-[10px] uppercase text-muted-foreground w-12">{{ btn.type || 'reply' }}</span>
-            <Input
-              :model-value="btn.title || ''"
-              @update:model-value="(v: string) => updateButton(Number(idx), 'title', v)"
-              placeholder="Button Title"
-              class="h-7 text-xs flex-1"
-            />
-            <Button variant="ghost" size="icon" class="h-6 w-6" @click="removeButton(Number(idx))">
-              <Trash2 class="h-3 w-3 text-destructive" />
-            </Button>
-          </div>
-          <Input
-            :model-value="btn.id || ''"
-            @update:model-value="(v: string) => updateButton(Number(idx), 'id', v)"
-            placeholder="button_id"
-            class="h-7 text-xs font-mono"
-          />
-          <Input
-            v-if="btn.type === 'url'"
-            :model-value="btn.url || ''"
-            @update:model-value="(v: string) => updateButton(Number(idx), 'url', v)"
-            placeholder="https://example.com"
-            class="h-7 text-xs font-mono"
-          />
-          <Input
-            v-if="btn.type === 'phone'"
-            :model-value="btn.phone_number || ''"
-            @update:model-value="(v: string) => updateButton(Number(idx), 'phone_number', v)"
-            placeholder="+1234567890"
-            class="h-7 text-xs font-mono"
-          />
-        </div>
-        <p class="text-[10px] text-muted-foreground">Reply buttons (max 10) send the user's choice back. URL / Phone buttons (max 2 per node, mutually exclusive with Reply) open a link or call. Wire reply buttons to next nodes by dragging from the button handle on the canvas.</p>
+        <draggable
+          v-model="buttonsList"
+          item-key="id"
+          handle=".drag-handle"
+          :animation="150"
+          ghost-class="opacity-40"
+          class="space-y-2"
+        >
+          <template #item="{ element: btn, index: idx }">
+            <div class="p-2 border rounded-md space-y-2 bg-muted/30">
+              <div class="flex items-center gap-1">
+                <GripVertical class="drag-handle h-3.5 w-3.5 text-muted-foreground cursor-grab shrink-0" />
+                <span class="text-[10px] uppercase text-muted-foreground w-12">{{ btn.type || 'reply' }}</span>
+                <Input
+                  :model-value="btn.title || ''"
+                  @update:model-value="(v: string) => updateButton(Number(idx), 'title', v)"
+                  placeholder="Button Title"
+                  class="h-7 text-xs flex-1"
+                />
+                <Button variant="ghost" size="icon" class="h-6 w-6" @click="removeButton(Number(idx))">
+                  <Trash2 class="h-3 w-3 text-destructive" />
+                </Button>
+              </div>
+              <Input
+                :model-value="btn.id || ''"
+                @update:model-value="(v: string) => updateButton(Number(idx), 'id', v)"
+                placeholder="button_id"
+                class="h-7 text-xs font-mono"
+              />
+              <Input
+                v-if="btn.type === 'url'"
+                :model-value="btn.url || ''"
+                @update:model-value="(v: string) => updateButton(Number(idx), 'url', v)"
+                placeholder="https://example.com"
+                class="h-7 text-xs font-mono"
+              />
+              <Input
+                v-if="btn.type === 'phone'"
+                :model-value="btn.phone_number || ''"
+                @update:model-value="(v: string) => updateButton(Number(idx), 'phone_number', v)"
+                placeholder="+1234567890"
+                class="h-7 text-xs font-mono"
+              />
+            </div>
+          </template>
+        </draggable>
+        <p class="text-[10px] text-muted-foreground">Drag the handle to reorder options — the order here sets their number (1, 2, 3…) in the WhatsApp list/buttons. Reply buttons (max 10) send the user's choice back. URL / Phone buttons (max 2 per node, mutually exclusive with Reply) open a link or call. Wire reply buttons to next nodes by dragging from the button handle on the canvas.</p>
       </div>
 
       <!-- Input — buttons always expect a button selection; surface this
