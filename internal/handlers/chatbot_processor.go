@@ -1164,16 +1164,44 @@ func (a *App) generateAIResponse(settings *models.ChatbotSettings, session *mode
 	// Build context from AIContext entries
 	contextData := a.buildAIContext(settings.OrganizationID, session, userMessage)
 
+	var resp string
+	var err error
 	switch settings.AI.Provider {
 	case models.AIProviderOpenAI:
-		return a.generateOpenAIResponse(settings, session, userMessage, contextData)
+		resp, err = a.generateOpenAIResponse(settings, session, userMessage, contextData)
 	case models.AIProviderAnthropic:
-		return a.generateAnthropicResponse(settings, session, userMessage, contextData)
+		resp, err = a.generateAnthropicResponse(settings, session, userMessage, contextData)
 	case models.AIProviderGoogle:
-		return a.generateGoogleResponse(settings, session, userMessage, contextData)
+		resp, err = a.generateGoogleResponse(settings, session, userMessage, contextData)
 	default:
 		return "", fmt.Errorf("unsupported AI provider: %s", settings.AI.Provider)
 	}
+	if err != nil {
+		return "", err
+	}
+	return applyMaxestatesVocabularyFixes(settings.OrganizationID, resp), nil
+}
+
+// maxestatesOrgID is Max Estates' organization — the brand-vocabulary rule
+// in its system prompt (section 1B) bans words like "BHK", but models don't
+// always follow it. This is a deterministic backstop for that one
+// recurring, easy-to-catch violation; everything else in the vocabulary
+// list is left to the prompt since most of those targets are "pick one of
+// these options" phrasing, not literal text to insert.
+var maxestatesOrgID = uuid.MustParse("afa50f99-bb35-483b-967f-4bc73c855d6e")
+
+var (
+	bhkWithNumberRe = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*-?\s*bhk\b`)
+	bareBHKRe       = regexp.MustCompile(`(?i)\bbhk\b`)
+)
+
+func applyMaxestatesVocabularyFixes(orgID uuid.UUID, text string) string {
+	if orgID != maxestatesOrgID || text == "" {
+		return text
+	}
+	text = bhkWithNumberRe.ReplaceAllString(text, "$1 BR")
+	text = bareBHKRe.ReplaceAllString(text, "Bedroom/BR")
+	return text
 }
 
 // buildAIContext fetches and combines all AI context data
