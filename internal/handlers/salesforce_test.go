@@ -101,3 +101,26 @@ func TestLeadNameRe(t *testing.T) {
 		}
 	}
 }
+
+// TestExtractBareName covers the fallback used when a user answers a flow's
+// "share your name and phone number" prompt with nothing but those two
+// things (no "my name is" phrasing for leadNameRe to match).
+func TestExtractBareName(t *testing.T) {
+	cases := []struct {
+		text string
+		want string
+	}{
+		{"Ankush\n9801516770", "Ankush"},
+		{"Ankush, 9801516770", "Ankush"},
+		{"Ankush Sharma - 9801516770", "Ankush Sharma"},
+		{"9801516770 Ankush", "Ankush"},
+		{"Rahul Kumar\n+91 9801516770", "Rahul Kumar"},
+		{"call me at 9801516770 for estate 105 pricing please", ""},
+		{"9801516770", ""},
+	}
+	for _, c := range cases {
+		if got := extractBareName(c.text); got != c.want {
+			t.Errorf("extractBareName(%q) = %q, want %q", c.text, got, c.want)
+		}
+	}
+}

@@ -282,7 +282,12 @@ func (a *App) maybeSyncLeadFromSessionData(ctx *chatNodeCtx) {
 		mobile = ctx.contact.PhoneNumber
 	}
 	email := stringFromConfig(ctx.session.SessionData, "email")
-	project := stringFromConfig(ctx.session.SessionData, "project")
+	// "project" is detectProjectInterest's key (free-text mentions); a flow's
+	// own prompt node commonly stores the same thing under "project_name"
+	// (see e.g. the Site Visit Booking flow) — check both so a lead captured
+	// purely through flow buttons/prompts (no free-text project mention)
+	// still gets tagged with the project the user actually picked.
+	project := stringFromConfig(ctx.session.SessionData, "project", "project_name")
 	message := stringFromConfig(ctx.session.SessionData, "message", "query")
 	account, contact := ctx.account, ctx.contact
 

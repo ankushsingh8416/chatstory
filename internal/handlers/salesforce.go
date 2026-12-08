@@ -173,6 +173,34 @@ var leadEmailRe = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-
 // ("my name is Rahul", "I'm Rahul", "this is Rahul Sharma").
 var leadNameRe = regexp.MustCompile(`(?i)(?:my name is|i am|i'm|this is|name is|name[:\-])\s+([A-Za-z][A-Za-z\s]{1,30}?)(?:[.,!\n]|$)`)
 
+// bareNameRe matches what's left of a message after its mobile number is
+// stripped out, when a user answers a flow's "share your name and phone
+// number" prompt with nothing but those two things — e.g. "Ankush\n9801516770"
+// or "Ankush, 9801516770" — and no self-introduction phrasing leadNameRe
+// could latch onto. Deliberately narrow: letters/spaces/apostrophes/hyphens
+// only, 1-4 words, so it doesn't misfire on a sentence that merely contains
+// a phone number somewhere in the middle of other text.
+var bareNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*){0,3}$`)
+
+// mobileStripRe mirrors indianMobileRe but without the leading \b, which
+// fails to match right before a "+" (not a word-boundary transition) and
+// would otherwise leave a stray "+91" behind when stripping the number out
+// of a message to see what name text is left over.
+var mobileStripRe = regexp.MustCompile(`\+?91[-\s]?[6-9]\d{9}\b|[6-9]\d{9}\b`)
+
+// extractBareName returns the name left over after removing the mobile
+// number and surrounding punctuation/whitespace from messageText, or ""
+// if what remains doesn't look like a plain name.
+func extractBareName(messageText string) string {
+	rest := mobileStripRe.ReplaceAllString(messageText, "")
+	rest = strings.Trim(rest, " \t\r\n,.-:|/")
+	rest = strings.TrimSpace(rest)
+	if rest == "" || !bareNameRe.MatchString(rest) {
+		return ""
+	}
+	return rest
+}
+
 // salesforceProjectNames maps a project as the chatbot knows it (its flow
 // button titles, lowercased, with any ", <city>" suffix stripped) to the
 // exact string Salesforce's Lead "Project Name" picklist (Project_Name__c)
@@ -278,6 +306,9 @@ func (a *App) maybeSyncLeadFromFreeText(account *models.WhatsAppAccount, contact
 		name := ""
 		if nm := leadNameRe.FindStringSubmatch(messageText); nm != nil {
 			name = strings.TrimSpace(nm[1])
+		}
+		if name == "" {
+			name = extractBareName(messageText)
 		}
 		if name == "" {
 			name = contact.ProfileName
