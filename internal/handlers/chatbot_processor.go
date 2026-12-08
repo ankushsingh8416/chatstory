@@ -1613,11 +1613,23 @@ func (a *App) fetchKnowledgeBaseContext(orgID uuid.UUID, apiConfig models.JSONB,
 		}{table, splitColumnList(contentColumn), embeddingColumn})
 	}
 
+	// "Latest/newest" queries need a bigger candidate pool to re-rank by
+	// recency instead of pure similarity — the actual newest entry often
+	// isn't the single closest semantic match (see rerankByRecency).
+	latestIntent := isLatestIntentQuery(userMessage)
+	searchTopK := topK
+	if latestIntent {
+		searchTopK = topK * 5
+		if searchTopK > 25 {
+			searchTopK = 25
+		}
+	}
+
 	var allResults []vectorstore.SearchResult
 	var firstErr error
 	succeeded := 0
 	for _, t := range targets {
-		results, err := store.Search(context.Background(), t.collection, embeddings[0], topK, t.contentColumns, t.embeddingColumn)
+		results, err := store.Search(context.Background(), t.collection, embeddings[0], searchTopK, t.contentColumns, t.embeddingColumn)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -1632,7 +1644,11 @@ func (a *App) fetchKnowledgeBaseContext(orgID uuid.UUID, apiConfig models.JSONB,
 		return "", fmt.Errorf("vector search failed: %w", firstErr)
 	}
 
-	sort.Slice(allResults, func(i, j int) bool { return allResults[i].Score > allResults[j].Score })
+	if latestIntent {
+		rerankByRecency(allResults)
+	} else {
+		sort.Slice(allResults, func(i, j int) bool { return allResults[i].Score > allResults[j].Score })
+	}
 
 	var parts []string
 	for i, r := range allResults {
@@ -1680,6 +1696,76 @@ func (a *App) fetchKnowledgeBaseContext(orgID uuid.UUID, apiConfig models.JSONB,
 		return "", nil
 	}
 	return strings.Join(merged, "\n---\n"), nil
+}
+
+// latestIntentRe matches queries asking for the newest/most recent entry
+// ("latest project", "newest launch", "what's new", "recently announced").
+var latestIntentRe = regexp.MustCompile(`(?i)\b(latest|newest|most recent(ly)?|recently (launched|added|announced|updated)|new(ly)? (launched|announced)|upcoming|what'?s new)\b`)
+
+func isLatestIntentQuery(query string) bool {
+	return latestIntentRe.MatchString(query)
+}
+
+// chunkDateRe pulls a YYYY-MM-DD date out of a search result's content — a
+// KB whose content_column includes a timestamp column (last_modified,
+// created_at) renders it as text inline via CONCAT_WS, so this is readable
+// straight off the already-fetched content with no extra query.
+var chunkDateRe = regexp.MustCompile(`\b(20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))\b`)
+
+// latestDateInContent returns the most recent date mentioned in content, if
+// any — a chunk can have several date columns concatenated in (e.g. both
+// last_modified and created_at); the newest of those is the useful signal.
+func latestDateInContent(content string) (time.Time, bool) {
+	matches := chunkDateRe.FindAllString(content, -1)
+	var best time.Time
+	found := false
+	for _, m := range matches {
+		t, err := time.Parse("2006-01-02", m)
+		if err != nil {
+			continue
+		}
+		if !found || t.After(best) {
+			best = t
+			found = true
+		}
+	}
+	return best, found
+}
+
+// rerankByRecency sorts search results so entries with a readable date in
+// their content come first (most recent first), falling back to similarity
+// score among same-date or undated entries. Pure embedding similarity
+// doesn't reliably surface "the newest X" — a well-worded older page (e.g.
+// one that literally says "first" or "launched in 2023") can out-rank the
+// actual newest entry whose content just doesn't share that vocabulary with
+// the query. Mutates results in place.
+func rerankByRecency(results []vectorstore.SearchResult) {
+	type dated struct {
+		result  vectorstore.SearchResult
+		date    time.Time
+		hasDate bool
+	}
+	combined := make([]dated, len(results))
+	for i, r := range results {
+		d, ok := latestDateInContent(r.Content)
+		combined[i] = dated{result: r, date: d, hasDate: ok}
+	}
+	sort.SliceStable(combined, func(i, j int) bool {
+		a, b := combined[i], combined[j]
+		if a.hasDate && b.hasDate {
+			if !a.date.Equal(b.date) {
+				return a.date.After(b.date)
+			}
+			return a.result.Score > b.result.Score
+		}
+		if a.hasDate != b.hasDate {
+			return a.hasDate
+		}
+		return a.result.Score > b.result.Score
+	})
+	for i, c := range combined {
+		results[i] = c.result
+	}
 }
 
 // exactMatchKBChunks looks for a self-managed KB's own document names

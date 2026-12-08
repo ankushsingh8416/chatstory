@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
+	"github.com/shridarpatil/whatomate/internal/vectorstore"
 	"github.com/shridarpatil/whatomate/pkg/whatsapp"
 	"github.com/shridarpatil/whatomate/test/testutil"
 	"github.com/stretchr/testify/assert"
@@ -1047,6 +1048,40 @@ func TestFactCheck(t *testing.T) {
 		})
 		assert.Equal(t, original, result)
 	})
+}
+
+func TestIsLatestIntentQuery(t *testing.T) {
+	assert.True(t, isLatestIntentQuery("latest project of maxestates"))
+	assert.True(t, isLatestIntentQuery("what's your newest launch?"))
+	assert.True(t, isLatestIntentQuery("any recently announced developments?"))
+	assert.False(t, isLatestIntentQuery("what's the price of estate 128?"))
+	assert.False(t, isLatestIntentQuery("tell me about the history of max estates"))
+}
+
+func TestLatestDateInContent(t *testing.T) {
+	_, ok := latestDateInContent("no dates here at all")
+	assert.False(t, ok)
+
+	d, ok := latestDateInContent("title - 2024-05-01 10:00:00+00 - body")
+	assert.True(t, ok)
+	assert.Equal(t, 2024, d.Year())
+	assert.Equal(t, time.Month(5), d.Month())
+
+	d2, ok := latestDateInContent("last_modified 2023-01-01 - created_at 2026-02-10")
+	assert.True(t, ok)
+	assert.Equal(t, 2026, d2.Year(), "picks the latest of several dates in the same chunk")
+}
+
+func TestRerankByRecency(t *testing.T) {
+	results := []vectorstore.SearchResult{
+		{ID: "old-high-score", Content: "Estate 128 - first project - 2023-01-10", Score: 0.9},
+		{ID: "new-low-score", Content: "The Bungalows - newest project - 2026-01-05", Score: 0.6},
+		{ID: "undated", Content: "no date chunk here", Score: 0.95},
+	}
+	rerankByRecency(results)
+	assert.Equal(t, "new-low-score", results[0].ID, "the chunk with the most recent date should rank first")
+	assert.Equal(t, "old-high-score", results[1].ID, "older dated chunk comes next despite a higher score")
+	assert.Equal(t, "undated", results[2].ID, "undated chunks fall back after any dated ones")
 }
 
 func TestIsPromptInjectionAttempt(t *testing.T) {
