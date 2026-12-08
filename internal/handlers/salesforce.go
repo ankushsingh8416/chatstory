@@ -283,6 +283,23 @@ func (a *App) detectProjectInterest(session *models.ChatbotSession, messageText 
 // (readSalesforceMeta.Mobile) — a different number (a repeat enquiry with
 // fresh contact details) still creates its own new lead.
 func (a *App) maybeSyncLeadFromFreeText(account *models.WhatsAppAccount, contact *models.Contact, session *models.ChatbotSession, messageText string) {
+	// A self-introduction ("my name is Ankush") often arrives in its own
+	// message, a turn or more before the phone number does — capture it
+	// independently of whether this message also has a number, so it's
+	// already in SessionData by the time a later, name-less message like
+	// "9801516770" supplies the mobile.
+	if nm := leadNameRe.FindStringSubmatch(messageText); nm != nil {
+		if existingName, _ := session.SessionData["name"].(string); existingName == "" {
+			if session.SessionData == nil {
+				session.SessionData = models.JSONB{}
+			}
+			session.SessionData["name"] = strings.TrimSpace(nm[1])
+			if err := a.persistChatSession(session); err != nil {
+				a.Log.Error("Failed to persist name captured from free text", "error", err, "session", session.ID)
+			}
+		}
+	}
+
 	m := indianMobileRe.FindStringSubmatch(messageText)
 	if m == nil {
 		return
