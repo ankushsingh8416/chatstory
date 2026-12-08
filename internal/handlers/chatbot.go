@@ -33,6 +33,8 @@ type ChatbotSettingsResponse struct {
 	AIModel                      string                  `json:"ai_model"`
 	AIMaxTokens                  int                     `json:"ai_max_tokens"`
 	AISystemPrompt               string                  `json:"ai_system_prompt"`
+	AIIncludeHistory             bool                    `json:"ai_include_history"`
+	AIHistoryLimit               int                     `json:"ai_history_limit"`
 	Guardrails                   models.GuardrailsConfig `json:"guardrails"`
 	// SLA Settings
 	SLAEnabled             bool     `json:"sla_enabled"`
@@ -174,12 +176,14 @@ func (a *App) GetChatbotSettings(r *fastglue.Request) error {
 		AssignToSameAgent:            settings.AgentAssignment.AssignToSameAgent,
 		AgentCurrentConversationOnly: settings.AgentAssignment.CurrentConversationOnly,
 		// AI
-		AIEnabled:      settings.AI.Enabled,
-		AIProvider:     settings.AI.Provider,
-		AIModel:        settings.AI.Model,
-		AIMaxTokens:    settings.AI.MaxTokens,
-		AISystemPrompt: settings.AI.SystemPrompt,
-		Guardrails:     models.ParseGuardrails(settings.Guardrails),
+		AIEnabled:        settings.AI.Enabled,
+		AIProvider:       settings.AI.Provider,
+		AIModel:          settings.AI.Model,
+		AIMaxTokens:      settings.AI.MaxTokens,
+		AISystemPrompt:   settings.AI.SystemPrompt,
+		AIIncludeHistory: settings.AI.IncludeHistory,
+		AIHistoryLimit:   settings.AI.HistoryLimit,
+		Guardrails:       models.ParseGuardrails(settings.Guardrails),
 		// SLA Settings
 		SLAEnabled:             settings.SLA.Enabled,
 		SLAResponseMinutes:     settings.SLA.ResponseMinutes,
@@ -260,11 +264,13 @@ func chatbotSLASnapshot(s *models.ChatbotSettings) map[string]any {
 // change the activity log should surface.
 func chatbotAISnapshot(s *models.ChatbotSettings) map[string]any {
 	return map[string]any{
-		"ai_enabled":       s.AI.Enabled,
-		"ai_provider":      s.AI.Provider,
-		"ai_model":         s.AI.Model,
-		"ai_max_tokens":    s.AI.MaxTokens,
-		"ai_system_prompt": s.AI.SystemPrompt,
+		"ai_enabled":         s.AI.Enabled,
+		"ai_provider":        s.AI.Provider,
+		"ai_model":           s.AI.Model,
+		"ai_max_tokens":      s.AI.MaxTokens,
+		"ai_system_prompt":   s.AI.SystemPrompt,
+		"ai_include_history": s.AI.IncludeHistory,
+		"ai_history_limit":   s.AI.HistoryLimit,
 	}
 }
 
@@ -332,6 +338,8 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		AIModel                      *string                  `json:"ai_model"`
 		AIMaxTokens                  *int                     `json:"ai_max_tokens"`
 		AISystemPrompt               *string                  `json:"ai_system_prompt"`
+		AIIncludeHistory             *bool                    `json:"ai_include_history"`
+		AIHistoryLimit               *int                     `json:"ai_history_limit"`
 		Guardrails                   *models.GuardrailsConfig `json:"guardrails"`
 		// SLA Settings
 		SLAEnabled             *bool     `json:"sla_enabled"`
@@ -417,7 +425,8 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		req.ClientReminderMessage != nil || req.ClientAutoCloseMinutes != nil ||
 		req.ClientAutoCloseMessage != nil
 	aiTouched := req.AIEnabled != nil || req.AIProvider != nil || req.AIAPIKey != nil ||
-		req.AIModel != nil || req.AIMaxTokens != nil || req.AISystemPrompt != nil
+		req.AIModel != nil || req.AIMaxTokens != nil || req.AISystemPrompt != nil ||
+		req.AIIncludeHistory != nil || req.AIHistoryLimit != nil
 	guardrailsTouched := req.Guardrails != nil
 
 	// Update fields if provided
@@ -495,11 +504,20 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 	if req.AISystemPrompt != nil {
 		settings.AI.SystemPrompt = *req.AISystemPrompt
 	}
+	if req.AIIncludeHistory != nil {
+		settings.AI.IncludeHistory = *req.AIIncludeHistory
+	}
+	if req.AIHistoryLimit != nil {
+		settings.AI.HistoryLimit = *req.AIHistoryLimit
+	}
 	if req.Guardrails != nil {
 		settings.Guardrails = req.Guardrails.ToJSONB()
 	}
 	if settings.AI.Enabled && strings.TrimSpace(settings.AI.SystemPrompt) == "" {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "System Prompt is required when AI is enabled", nil, "")
+	}
+	if settings.AI.HistoryLimit < 2 || settings.AI.HistoryLimit > 50 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Conversation memory must be between 2 and 50 messages", nil, "")
 	}
 
 	// SLA Settings

@@ -1084,6 +1084,30 @@ func TestRerankByRecency(t *testing.T) {
 	assert.Equal(t, "undated", results[2].ID, "undated chunks fall back after any dated ones")
 }
 
+func TestLastIncomingOutgoing(t *testing.T) {
+	history := []models.ChatbotSessionMessage{
+		{Direction: models.DirectionIncoming, Message: "hi"},
+		{Direction: models.DirectionOutgoing, Message: "hello, how can I help?"},
+		{Direction: models.DirectionIncoming, Message: "what's the price of estate 128?"},
+		{Direction: models.DirectionOutgoing, Message: "Estate 128 starts at 1.5 Cr."},
+	}
+	incoming, outgoing := lastIncomingOutgoing(history)
+	assert.Equal(t, "what's the price of estate 128?", incoming)
+	assert.Equal(t, "Estate 128 starts at 1.5 Cr.", outgoing)
+
+	emptyIn, emptyOut := lastIncomingOutgoing(nil)
+	assert.Empty(t, emptyIn)
+	assert.Empty(t, emptyOut)
+}
+
+func TestIsCorrectionAttempt(t *testing.T) {
+	assert.True(t, isCorrectionAttempt("that's wrong, the actual price is 1.8 Cr"))
+	assert.True(t, isCorrectionAttempt("ye galat hai, sahi project naam The Bungalows hai"))
+	assert.True(t, isCorrectionAttempt("this is incorrect, the latest project is The Bungalows in Sector 59"))
+	assert.False(t, isCorrectionAttempt("what's the price of estate 128?"))
+	assert.False(t, isCorrectionAttempt("thanks, that helps!"))
+}
+
 func TestIsPromptInjectionAttempt(t *testing.T) {
 	cases := []struct {
 		msg   string

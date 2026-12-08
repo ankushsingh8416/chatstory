@@ -397,6 +397,10 @@ export const chatbotService = {
   getSettings: () => api.get('/chatbot/settings'),
   updateSettings: (data: any) => api.put('/chatbot/settings', data),
 
+  // Learned corrections (auto-learn from user feedback)
+  listLearnedFacts: () => api.get('/chatbot/learned-facts'),
+  deleteLearnedFact: (id: string) => api.delete(`/chatbot/learned-facts/${id}`),
+
   // Keywords
   listKeywords: (params?: { search?: string; page?: number; limit?: number }) =>
     api.get<{ rules: any[]; total?: number }>('/chatbot/keywords', { params }),

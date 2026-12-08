@@ -129,6 +129,9 @@ func GetMigrationModels() []MigrationModel {
 		{"KnowledgeBase", &models.KnowledgeBase{}},
 		{"Document", &models.Document{}},
 		{"DocumentChunk", &models.DocumentChunk{}},
+
+		// Chatbot self-learning (corrections accepted from users)
+		{"LearnedFact", &models.LearnedFact{}},
 	}
 }
 

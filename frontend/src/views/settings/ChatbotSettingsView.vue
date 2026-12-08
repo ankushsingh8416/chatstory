@@ -102,7 +102,9 @@ const aiSettings = ref({
   ai_api_key: '',
   ai_model: '',
   ai_max_tokens: 500,
-  ai_system_prompt: ''
+  ai_system_prompt: '',
+  ai_include_history: true,
+  ai_history_limit: 20
 })
 
 const isAIEnabled = ref(false)
@@ -115,7 +117,8 @@ const guardrailSettings = ref({
   sales_routing_keywords: [] as string[],
   never_guess: false,
   extra_rules: '',
-  fact_check_enabled: false
+  fact_check_enabled: false,
+  auto_learn_enabled: false
 })
 
 function addWordReplacement() {
@@ -135,6 +138,29 @@ function addSalesRoutingKeyword() {
 }
 function removeSalesRoutingKeyword(index: number) {
   guardrailSettings.value.sales_routing_keywords.splice(index, 1)
+}
+
+// Learned corrections: facts the chatbot auto-accepted from users flagging
+// a wrong answer. Listed here so an admin can still delete a bad one even
+// though auto-learn applies them without review.
+const learnedFacts = ref<{ id: string; trigger_query: string; correction: string }[]>([])
+
+async function loadLearnedFacts() {
+  try {
+    const response = await chatbotService.listLearnedFacts()
+    learnedFacts.value = response.data.data || []
+  } catch (error) {
+    // Non-critical — the Guardrails tab still works without this list.
+  }
+}
+
+async function removeLearnedFact(id: string) {
+  try {
+    await chatbotService.deleteLearnedFact(id)
+    learnedFacts.value = learnedFacts.value.filter(f => f.id !== id)
+  } catch (error) {
+    toast.error(t('guardrails.learnedDeleteFailed'))
+  }
 }
 
 const aiProviders = [
@@ -200,7 +226,8 @@ onMounted(async () => {
   try {
     const [chatbotResponse] = await Promise.all([
       chatbotService.getSettings(),
-      usersStore.fetchUsers()
+      usersStore.fetchUsers(),
+      loadLearnedFacts()
     ])
 
     // Users for escalation notify
@@ -240,7 +267,9 @@ onMounted(async () => {
         ai_api_key: '',
         ai_model: chatbotData.settings.ai_model || '',
         ai_max_tokens: chatbotData.settings.ai_max_tokens || 500,
-        ai_system_prompt: chatbotData.settings.ai_system_prompt || ''
+        ai_system_prompt: chatbotData.settings.ai_system_prompt || '',
+        ai_include_history: chatbotData.settings.ai_include_history !== false,
+        ai_history_limit: chatbotData.settings.ai_history_limit || 20
       }
 
       const loadedGuardrails = chatbotData.settings.guardrails || {}
@@ -250,7 +279,8 @@ onMounted(async () => {
         sales_routing_keywords: loadedGuardrails.sales_routing_keywords || [],
         never_guess: loadedGuardrails.never_guess === true,
         extra_rules: loadedGuardrails.extra_rules || '',
-        fact_check_enabled: loadedGuardrails.fact_check_enabled === true
+        fact_check_enabled: loadedGuardrails.fact_check_enabled === true,
+        auto_learn_enabled: loadedGuardrails.auto_learn_enabled === true
       }
 
       const slaEnabledValue = chatbotData.settings.sla_enabled === true
@@ -358,7 +388,9 @@ async function saveAISettings() {
       ai_provider: aiSettings.value.ai_provider,
       ai_model: aiSettings.value.ai_model,
       ai_max_tokens: aiSettings.value.ai_max_tokens,
-      ai_system_prompt: aiSettings.value.ai_system_prompt
+      ai_system_prompt: aiSettings.value.ai_system_prompt,
+      ai_include_history: aiSettings.value.ai_include_history,
+      ai_history_limit: aiSettings.value.ai_history_limit
     }
     if (aiSettings.value.ai_api_key) {
       payload.ai_api_key = aiSettings.value.ai_api_key
@@ -941,6 +973,23 @@ function removeEscalationUser(userId: string) {
                       required
                     />
                   </div>
+
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <p class="font-medium">{{ $t('chatbotSettings.includeHistory') }}</p>
+                      <p class="text-sm text-muted-foreground">{{ $t('chatbotSettings.includeHistoryDesc') }}</p>
+                    </div>
+                    <Switch
+                      :checked="aiSettings.ai_include_history"
+                      @update:checked="(val: boolean) => aiSettings.ai_include_history = val"
+                    />
+                  </div>
+
+                  <div v-if="aiSettings.ai_include_history" class="space-y-2">
+                    <Label>{{ $t('chatbotSettings.historyLimit') }}</Label>
+                    <Input v-model.number="aiSettings.ai_history_limit" type="number" min="2" max="50" class="w-32" />
+                    <p class="text-xs text-muted-foreground">{{ $t('chatbotSettings.historyLimitDesc') }}</p>
+                  </div>
                 </div>
 
                 <div class="flex justify-end pt-2">
@@ -1052,6 +1101,18 @@ function removeEscalationUser(userId: string) {
                   />
                 </div>
 
+                <!-- Auto-learn from corrections -->
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="font-medium">{{ $t('guardrails.autoLearn') }}</p>
+                    <p class="text-sm text-muted-foreground">{{ $t('guardrails.autoLearnDesc') }}</p>
+                  </div>
+                  <Switch
+                    :checked="guardrailSettings.auto_learn_enabled"
+                    @update:checked="(val: boolean) => guardrailSettings.auto_learn_enabled = val"
+                  />
+                </div>
+
                 <!-- Extra rules -->
                 <div class="space-y-2">
                   <Label>{{ $t('guardrails.extraRules') }}</Label>
@@ -1070,6 +1131,29 @@ function removeEscalationUser(userId: string) {
                 </div>
               </CardContent>
             </Card>
+
+            <Card v-if="learnedFacts.length > 0" class="mt-4">
+              <CardHeader>
+                <CardTitle>{{ $t('guardrails.learnedTitle') }}</CardTitle>
+                <CardDescription>{{ $t('guardrails.learnedDesc') }}</CardDescription>
+              </CardHeader>
+              <CardContent class="space-y-3">
+                <div
+                  v-for="fact in learnedFacts"
+                  :key="fact.id"
+                  class="flex items-start justify-between gap-3 rounded-md border p-3"
+                >
+                  <div class="space-y-1 text-sm">
+                    <p v-if="fact.trigger_query" class="text-muted-foreground">{{ $t('guardrails.learnedFor') }}: "{{ fact.trigger_query }}"</p>
+                    <p class="font-medium">{{ fact.correction }}</p>
+                  </div>
+                  <Button variant="ghost" size="icon" @click="removeLearnedFact(fact.id)">
+                    <Trash2 class="h-4 w-4" />
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
             <div v-if="orgID" class="mt-4">
               <AuditLogPanel :key="guardrailsLogKey" resource-type="settings.chatbot.guardrails" :resource-id="orgID" />
             </div>

@@ -52,7 +52,11 @@ type AIConfig struct {
 	Temperature    float64    `gorm:"column:ai_temperature;type:decimal(3,2);default:0.7" json:"ai_temperature"`
 	SystemPrompt   string     `gorm:"column:ai_system_prompt;type:text" json:"ai_system_prompt"`
 	IncludeHistory bool       `gorm:"column:ai_include_history;default:true" json:"ai_include_history"`
-	HistoryLimit   int        `gorm:"column:ai_history_limit;default:4" json:"ai_history_limit"`
+	// Default of 20 (was 4): a too-short window was the single biggest cause
+	// of the bot "forgetting" things a user mentioned just a few messages
+	// ago — a follow-up referencing something from earlier would already be
+	// outside the window.
+	HistoryLimit int `gorm:"column:ai_history_limit;default:20" json:"ai_history_limit"`
 }
 
 // PanelFieldConfig defines a field to display in the contact info panel

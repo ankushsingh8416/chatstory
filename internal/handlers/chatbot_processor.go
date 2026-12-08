@@ -1169,16 +1169,30 @@ func (a *App) generateAIResponse(settings *models.ChatbotSettings, session *mode
 		return promptInjectionRedirectMessage, nil
 	}
 
-	// Build context from AIContext entries
-	contextData := a.buildAIContext(settings.OrganizationID, session, userMessage)
-
 	// Guardrails: a per-org, structured "what the bot can/can't say" policy
 	// (brand vocabulary, banned topics, sales-routing keywords, extra rules)
 	// configured via the Chatbot Settings > Guardrails UI, as an alternative
-	// to hand-writing these same rules into AI.SystemPrompt. Folded into the
-	// same contextData string so every provider's existing
-	// systemPrompt+contextData concatenation picks it up for free.
+	// to hand-writing these same rules into AI.SystemPrompt.
 	guardrails := models.ParseGuardrails(settings.Guardrails)
+
+	// Self-training from user corrections: if this message is flagging the
+	// bot's last reply as wrong and supplying the correct information, learn
+	// it immediately instead of generating a normal reply for this turn.
+	if reply, ok := a.maybeLearnFromCorrection(guardrails, settings, session, userMessage); ok {
+		return reply, nil
+	}
+
+	// Build context from AIContext entries
+	contextData := a.buildAIContext(settings.OrganizationID, session, userMessage)
+
+	if guardrails.AutoLearnEnabled {
+		if block := a.learnedFactsBlock(settings.OrganizationID); block != "" {
+			contextData = block + "\n\n" + contextData
+		}
+	}
+
+	// Folded into the same contextData string so every provider's existing
+	// systemPrompt+contextData concatenation picks it up for free.
 	if block := buildGuardrailsBlock(guardrails); block != "" {
 		contextData = block + "\n\n" + contextData
 	}
@@ -1384,18 +1398,7 @@ func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, us
 	kbQuery := userMessage
 	if session != nil {
 		history := dedupeCurrentTurn(a.getSessionHistory(session.ID, 6), userMessage)
-		var lastIncoming, lastOutgoing string
-		for _, m := range history {
-			if m.Message == "" {
-				continue
-			}
-			switch m.Direction {
-			case models.DirectionIncoming:
-				lastIncoming = m.Message
-			case models.DirectionOutgoing:
-				lastOutgoing = m.Message
-			}
-		}
+		lastIncoming, lastOutgoing := lastIncomingOutgoing(history)
 		var turn []string
 		if lastIncoming != "" {
 			turn = append(turn, lastIncoming)
@@ -2142,6 +2145,108 @@ func dedupeCurrentTurn(history []models.ChatbotSessionMessage, userMessage strin
 		}
 	}
 	return history
+}
+
+// lastIncomingOutgoing scans history in chronological order and returns the
+// last message seen in each direction (empty string if none).
+func lastIncomingOutgoing(history []models.ChatbotSessionMessage) (incoming, outgoing string) {
+	for _, m := range history {
+		if m.Message == "" {
+			continue
+		}
+		switch m.Direction {
+		case models.DirectionIncoming:
+			incoming = m.Message
+		case models.DirectionOutgoing:
+			outgoing = m.Message
+		}
+	}
+	return incoming, outgoing
+}
+
+// correctionIntentRe matches messages where a user is flagging a prior bot
+// reply as wrong, in English and common Hinglish/Hindi phrasing.
+var correctionIntentRe = regexp.MustCompile(`(?i)(` +
+	`wrong answer|that'?s (wrong|incorrect|not right|not correct)|` +
+	`(this|that|ye|is) (is |ka )?(wrong|galat|incorrect)|` +
+	`galat (hai|tha|jawab|answer|jankari|information)|` +
+	`not correct|incorrect(ly)?|` +
+	`actually,? (it'?s|the correct)|` +
+	`sahi nahi(n)? (hai|tha)` +
+	`)`)
+
+func isCorrectionAttempt(msg string) bool {
+	return correctionIntentRe.MatchString(msg)
+}
+
+// minCorrectionLen is the shortest a correction message can be and still be
+// learned — filters out a bare complaint ("that's wrong!") that doesn't
+// actually supply a replacement fact to remember.
+const minCorrectionLen = 20
+
+// maybeLearnFromCorrection checks whether userMessage is flagging the bot's
+// last reply as wrong and supplying a replacement fact. If so — and the org
+// has opted into AutoLearnEnabled — it saves the correction (applied to
+// every future reply for this org from here on, via learnedFactsBlock) and
+// returns an acknowledgement instead of a normal AI-generated reply. This is
+// a deterministic check, not admin-reviewed: any WhatsApp user could attempt
+// to feed in a false "correction", which is why it's off by default and the
+// Guardrails UI lists every learned fact with a delete button.
+func (a *App) maybeLearnFromCorrection(guardrails models.GuardrailsConfig, settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string) (reply string, ok bool) {
+	if !guardrails.AutoLearnEnabled || session == nil {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(userMessage)
+	if len(trimmed) < minCorrectionLen || !isCorrectionAttempt(trimmed) {
+		return "", false
+	}
+
+	history := dedupeCurrentTurn(a.getSessionHistory(session.ID, 6), userMessage)
+	priorQuestion, priorAnswer := lastIncomingOutgoing(history)
+	if priorAnswer == "" {
+		return "", false
+	}
+
+	fact := models.LearnedFact{
+		OrganizationID:  settings.OrganizationID,
+		WhatsAppAccount: session.WhatsAppAccount,
+		TriggerQuery:    priorQuestion,
+		PriorAnswer:     priorAnswer,
+		Correction:      trimmed,
+		SourcePhone:     session.PhoneNumber,
+	}
+	if err := a.DB.Create(&fact).Error; err != nil {
+		a.Log.Error("failed to save learned fact", "org_id", settings.OrganizationID, "error", err)
+		return "", false
+	}
+	a.Log.Info("learned correction from user", "org_id", settings.OrganizationID, "phone", session.PhoneNumber)
+	return "Thanks for the correction — I've noted that and will get it right next time!", true
+}
+
+// maxLearnedFacts bounds how many of an org's most recent corrections are
+// injected into every reply's context — generous for real usage (these are
+// rare, deliberate corrections, not routine traffic) while keeping the
+// prompt bounded for an org that's accumulated a lot of history.
+const maxLearnedFacts = 50
+
+// learnedFactsBlock renders an org's most recent accepted corrections into a
+// prompt-injectable block, so the bot applies them to every future reply.
+func (a *App) learnedFactsBlock(orgID uuid.UUID) string {
+	var facts []models.LearnedFact
+	if err := a.DB.Where("organization_id = ?", orgID).Order("created_at DESC").Limit(maxLearnedFacts).Find(&facts).Error; err != nil || len(facts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## LEARNED CORRECTIONS (apply these over anything that conflicts)\n\n")
+	for _, f := range facts {
+		b.WriteString("- ")
+		if f.TriggerQuery != "" {
+			b.WriteString("For \"" + f.TriggerQuery + "\": ")
+		}
+		b.WriteString(f.Correction)
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 // getSessionHistory retrieves recent messages from the session

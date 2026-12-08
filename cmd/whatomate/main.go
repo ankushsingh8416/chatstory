@@ -728,6 +728,10 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.GET("/api/chatbot/settings", app.GetChatbotSettings)
 	g.PUT("/api/chatbot/settings", app.UpdateChatbotSettings)
 
+	// Chatbot Learned Corrections (auto-learn from user feedback)
+	g.GET("/api/chatbot/learned-facts", app.ListLearnedFacts)
+	g.DELETE("/api/chatbot/learned-facts/{id}", app.DeleteLearnedFact)
+
 	// Keyword Rules
 	g.GET("/api/chatbot/keywords", app.ListKeywordRules)
 	g.POST("/api/chatbot/keywords", app.CreateKeywordRule)

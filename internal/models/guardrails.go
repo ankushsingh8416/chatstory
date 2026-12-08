@@ -26,6 +26,13 @@ type GuardrailsConfig struct {
 	// by default — an admin opts in per org after confirming it doesn't
 	// over-trigger on their own KB's formatting.
 	FactCheckEnabled bool `json:"fact_check_enabled"`
+	// AutoLearnEnabled turns on self-training from user corrections: when a
+	// user flags a reply as wrong and states the correct information, and it
+	// passes the (deterministic, not admin-reviewed) check in
+	// maybeLearnFromCorrection, it's saved and applied to every future reply
+	// for this org immediately. Off by default — an admin opts in knowing
+	// any WhatsApp user could attempt to feed in a false "correction".
+	AutoLearnEnabled bool `json:"auto_learn_enabled"`
 }
 
 // ParseGuardrails decodes the JSONB column into a typed config. A nil or
