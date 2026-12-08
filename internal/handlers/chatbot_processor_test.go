@@ -1054,6 +1054,9 @@ func TestIsLatestIntentQuery(t *testing.T) {
 	assert.True(t, isLatestIntentQuery("latest project of maxestates"))
 	assert.True(t, isLatestIntentQuery("what's your newest launch?"))
 	assert.True(t, isLatestIntentQuery("any recently announced developments?"))
+	assert.True(t, isLatestIntentQuery("which one is new launching project"))
+	assert.True(t, isLatestIntentQuery("any upcoming projects?"))
+	assert.True(t, isLatestIntentQuery("what's new with maxestates"))
 	assert.False(t, isLatestIntentQuery("what's the price of estate 128?"))
 	assert.False(t, isLatestIntentQuery("tell me about the history of max estates"))
 }

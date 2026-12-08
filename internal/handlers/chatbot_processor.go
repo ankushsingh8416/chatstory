@@ -1623,8 +1623,11 @@ func (a *App) fetchKnowledgeBaseContext(orgID uuid.UUID, apiConfig models.JSONB,
 	searchTopK := topK
 	if latestIntent {
 		searchTopK = topK * 5
-		if searchTopK > 25 {
+		if searchTopK < 25 {
 			searchTopK = 25
+		}
+		if searchTopK > 50 {
+			searchTopK = 50
 		}
 	}
 
@@ -1703,7 +1706,7 @@ func (a *App) fetchKnowledgeBaseContext(orgID uuid.UUID, apiConfig models.JSONB,
 
 // latestIntentRe matches queries asking for the newest/most recent entry
 // ("latest project", "newest launch", "what's new", "recently announced").
-var latestIntentRe = regexp.MustCompile(`(?i)\b(latest|newest|most recent(ly)?|recently (launched|added|announced|updated)|new(ly)? (launched|announced)|upcoming|what'?s new)\b`)
+var latestIntentRe = regexp.MustCompile(`(?i)\b(latest|newest|most recent(ly)?|recently (launch(ed|ing)?|added|announced|updated)|new(ly)?[\s-]+(launch(ed|ing)?|announc(ed|ement|ing))|new (project|development|launch)|upcoming|soon to launch|what'?s new)\b`)
 
 func isLatestIntentQuery(query string) bool {
 	return latestIntentRe.MatchString(query)
