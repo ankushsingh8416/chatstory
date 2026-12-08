@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -14,24 +15,25 @@ import (
 
 // ChatbotSettingsResponse represents the response for chatbot settings
 type ChatbotSettingsResponse struct {
-	Enabled                      bool              `json:"enabled"`
-	GreetingMessage              string            `json:"greeting_message"`
-	GreetingButtons              []map[string]any  `json:"greeting_buttons"`
-	FallbackMessage              string            `json:"fallback_message"`
-	FallbackButtons              []map[string]any  `json:"fallback_buttons"`
-	SessionTimeoutMinutes        int               `json:"session_timeout_minutes"`
-	BusinessHoursEnabled         bool              `json:"business_hours_enabled"`
-	BusinessHours                []map[string]any  `json:"business_hours"`
-	OutOfHoursMessage            string            `json:"out_of_hours_message"`
-	AllowAutomatedOutsideHours   bool              `json:"allow_automated_outside_hours"`
-	AllowAgentQueuePickup        bool              `json:"allow_agent_queue_pickup"`
-	AssignToSameAgent            bool              `json:"assign_to_same_agent"`
-	AgentCurrentConversationOnly bool              `json:"agent_current_conversation_only"`
-	AIEnabled                    bool              `json:"ai_enabled"`
-	AIProvider                   models.AIProvider `json:"ai_provider"`
-	AIModel                      string            `json:"ai_model"`
-	AIMaxTokens                  int               `json:"ai_max_tokens"`
-	AISystemPrompt               string            `json:"ai_system_prompt"`
+	Enabled                      bool                    `json:"enabled"`
+	GreetingMessage              string                  `json:"greeting_message"`
+	GreetingButtons              []map[string]any        `json:"greeting_buttons"`
+	FallbackMessage              string                  `json:"fallback_message"`
+	FallbackButtons              []map[string]any        `json:"fallback_buttons"`
+	SessionTimeoutMinutes        int                     `json:"session_timeout_minutes"`
+	BusinessHoursEnabled         bool                    `json:"business_hours_enabled"`
+	BusinessHours                []map[string]any        `json:"business_hours"`
+	OutOfHoursMessage            string                  `json:"out_of_hours_message"`
+	AllowAutomatedOutsideHours   bool                    `json:"allow_automated_outside_hours"`
+	AllowAgentQueuePickup        bool                    `json:"allow_agent_queue_pickup"`
+	AssignToSameAgent            bool                    `json:"assign_to_same_agent"`
+	AgentCurrentConversationOnly bool                    `json:"agent_current_conversation_only"`
+	AIEnabled                    bool                    `json:"ai_enabled"`
+	AIProvider                   models.AIProvider       `json:"ai_provider"`
+	AIModel                      string                  `json:"ai_model"`
+	AIMaxTokens                  int                     `json:"ai_max_tokens"`
+	AISystemPrompt               string                  `json:"ai_system_prompt"`
+	Guardrails                   models.GuardrailsConfig `json:"guardrails"`
 	// SLA Settings
 	SLAEnabled             bool     `json:"sla_enabled"`
 	SLAResponseMinutes     int      `json:"sla_response_minutes"`
@@ -177,6 +179,7 @@ func (a *App) GetChatbotSettings(r *fastglue.Request) error {
 		AIModel:        settings.AI.Model,
 		AIMaxTokens:    settings.AI.MaxTokens,
 		AISystemPrompt: settings.AI.SystemPrompt,
+		Guardrails:     models.ParseGuardrails(settings.Guardrails),
 		// SLA Settings
 		SLAEnabled:             settings.SLA.Enabled,
 		SLAResponseMinutes:     settings.SLA.ResponseMinutes,
@@ -265,6 +268,44 @@ func chatbotAISnapshot(s *models.ChatbotSettings) map[string]any {
 	}
 }
 
+// chatbotGuardrailsSnapshot captures the fields shown on the Chatbot
+// "Guardrails" tab.
+func chatbotGuardrailsSnapshot(s *models.ChatbotSettings) map[string]any {
+	return map[string]any{
+		"guardrails": s.Guardrails,
+	}
+}
+
+// maxGuardrailListLen bounds each guardrails list — generous for any real
+// admin-authored config, but prevents an unbounded payload from bloating
+// the prompt sent on every AI reply.
+const maxGuardrailListLen = 100
+
+// maxGuardrailExtraRulesLen bounds the freeform extra-rules text for the
+// same reason.
+const maxGuardrailExtraRulesLen = 5000
+
+func validateGuardrails(g models.GuardrailsConfig) error {
+	if len(g.WordReplacements) > maxGuardrailListLen {
+		return fmt.Errorf("word_replacements: at most %d entries", maxGuardrailListLen)
+	}
+	for _, wr := range g.WordReplacements {
+		if strings.TrimSpace(wr.From) == "" {
+			return fmt.Errorf("word_replacements: \"from\" cannot be empty")
+		}
+	}
+	if len(g.BannedTopics) > maxGuardrailListLen {
+		return fmt.Errorf("banned_topics: at most %d entries", maxGuardrailListLen)
+	}
+	if len(g.SalesRoutingKeywords) > maxGuardrailListLen {
+		return fmt.Errorf("sales_routing_keywords: at most %d entries", maxGuardrailListLen)
+	}
+	if len(g.ExtraRules) > maxGuardrailExtraRulesLen {
+		return fmt.Errorf("extra_rules: at most %d characters", maxGuardrailExtraRulesLen)
+	}
+	return nil
+}
+
 func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 	orgID, userID, err := a.getOrgAndUserID(r)
 	if err != nil {
@@ -272,25 +313,26 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 	}
 
 	var req struct {
-		Enabled                      *bool              `json:"enabled"`
-		GreetingMessage              *string            `json:"greeting_message"`
-		GreetingButtons              *[]map[string]any  `json:"greeting_buttons"`
-		FallbackMessage              *string            `json:"fallback_message"`
-		FallbackButtons              *[]map[string]any  `json:"fallback_buttons"`
-		SessionTimeoutMinutes        *int               `json:"session_timeout_minutes"`
-		BusinessHoursEnabled         *bool              `json:"business_hours_enabled"`
-		BusinessHours                *[]map[string]any  `json:"business_hours"`
-		OutOfHoursMessage            *string            `json:"out_of_hours_message"`
-		AllowAutomatedOutsideHours   *bool              `json:"allow_automated_outside_hours"`
-		AllowAgentQueuePickup        *bool              `json:"allow_agent_queue_pickup"`
-		AssignToSameAgent            *bool              `json:"assign_to_same_agent"`
-		AgentCurrentConversationOnly *bool              `json:"agent_current_conversation_only"`
-		AIEnabled                    *bool              `json:"ai_enabled"`
-		AIProvider                   *models.AIProvider `json:"ai_provider"`
-		AIAPIKey                     *string            `json:"ai_api_key"`
-		AIModel                      *string            `json:"ai_model"`
-		AIMaxTokens                  *int               `json:"ai_max_tokens"`
-		AISystemPrompt               *string            `json:"ai_system_prompt"`
+		Enabled                      *bool                    `json:"enabled"`
+		GreetingMessage              *string                  `json:"greeting_message"`
+		GreetingButtons              *[]map[string]any        `json:"greeting_buttons"`
+		FallbackMessage              *string                  `json:"fallback_message"`
+		FallbackButtons              *[]map[string]any        `json:"fallback_buttons"`
+		SessionTimeoutMinutes        *int                     `json:"session_timeout_minutes"`
+		BusinessHoursEnabled         *bool                    `json:"business_hours_enabled"`
+		BusinessHours                *[]map[string]any        `json:"business_hours"`
+		OutOfHoursMessage            *string                  `json:"out_of_hours_message"`
+		AllowAutomatedOutsideHours   *bool                    `json:"allow_automated_outside_hours"`
+		AllowAgentQueuePickup        *bool                    `json:"allow_agent_queue_pickup"`
+		AssignToSameAgent            *bool                    `json:"assign_to_same_agent"`
+		AgentCurrentConversationOnly *bool                    `json:"agent_current_conversation_only"`
+		AIEnabled                    *bool                    `json:"ai_enabled"`
+		AIProvider                   *models.AIProvider       `json:"ai_provider"`
+		AIAPIKey                     *string                  `json:"ai_api_key"`
+		AIModel                      *string                  `json:"ai_model"`
+		AIMaxTokens                  *int                     `json:"ai_max_tokens"`
+		AISystemPrompt               *string                  `json:"ai_system_prompt"`
+		Guardrails                   *models.GuardrailsConfig `json:"guardrails"`
 		// SLA Settings
 		SLAEnabled             *bool     `json:"sla_enabled"`
 		SLAResponseMinutes     *int      `json:"sla_response_minutes"`
@@ -330,6 +372,12 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		}
 	}
 
+	if req.Guardrails != nil {
+		if err := validateGuardrails(*req.Guardrails); err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "guardrails: "+err.Error(), nil, "")
+		}
+	}
+
 	// Get or create settings
 	var settings models.ChatbotSettings
 	isNew := false
@@ -350,6 +398,7 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 	oldHours := chatbotHoursSnapshot(&settings)
 	oldSLA := chatbotSLASnapshot(&settings)
 	oldAI := chatbotAISnapshot(&settings)
+	oldGuardrails := chatbotGuardrailsSnapshot(&settings)
 
 	// Track which tabs the request touched so we only write audit entries
 	// for tabs the user actually submitted.
@@ -369,6 +418,7 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		req.ClientAutoCloseMessage != nil
 	aiTouched := req.AIEnabled != nil || req.AIProvider != nil || req.AIAPIKey != nil ||
 		req.AIModel != nil || req.AIMaxTokens != nil || req.AISystemPrompt != nil
+	guardrailsTouched := req.Guardrails != nil
 
 	// Update fields if provided
 	if req.Enabled != nil {
@@ -444,6 +494,9 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 	}
 	if req.AISystemPrompt != nil {
 		settings.AI.SystemPrompt = *req.AISystemPrompt
+	}
+	if req.Guardrails != nil {
+		settings.Guardrails = req.Guardrails.ToJSONB()
 	}
 	if settings.AI.Enabled && strings.TrimSpace(settings.AI.SystemPrompt) == "" {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "System Prompt is required when AI is enabled", nil, "")
@@ -550,6 +603,11 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		audit.LogAudit(a.DB, orgID, userID, userName,
 			models.ResourceSettingsChatbotAI, orgID, models.AuditActionUpdated,
 			oldAI, chatbotAISnapshot(&settings))
+	}
+	if guardrailsTouched {
+		audit.LogAudit(a.DB, orgID, userID, userName,
+			models.ResourceSettingsChatbotGuardrails, orgID, models.AuditActionUpdated,
+			oldGuardrails, chatbotGuardrailsSnapshot(&settings))
 	}
 
 	return r.SendEnvelope(map[string]any{

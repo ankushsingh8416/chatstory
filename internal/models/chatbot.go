@@ -109,6 +109,11 @@ type ChatbotSettings struct {
 	SessionTimeoutMins int        `gorm:"default:30" json:"session_timeout_minutes"`
 	ExcludedNumbers    JSONBArray `gorm:"type:jsonb;default:'[]'" json:"excluded_numbers"`
 
+	// Guardrails: structured "what the bot can/can't say" policy, admin-edited
+	// as an alternative to hand-writing these rules into AI.SystemPrompt. See
+	// GuardrailsConfig/ParseGuardrails in guardrails.go for the typed shape.
+	Guardrails JSONB `gorm:"type:jsonb;default:'{}'" json:"guardrails"`
+
 	// Relations
 	Organization *Organization `gorm:"foreignKey:OrganizationID" json:"organization,omitempty"`
 }

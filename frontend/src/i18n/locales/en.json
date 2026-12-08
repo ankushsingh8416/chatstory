@@ -2153,6 +2153,22 @@
     "confirmResumeDescription": "Are you sure you want to resume the chatbot for this contact? The agent transfer will end and the chatbot will take over.",
     "confirmResumeLabel": "Resume"
   },
+  "guardrails": {
+    "title": "Guardrails",
+    "description": "Control what the bot will and won't say — brand vocabulary, banned topics, and sales-routing rules — without editing the raw system prompt.",
+    "wordReplacements": "Brand vocabulary (word replacements)",
+    "sayThis": "Never say",
+    "insteadSay": "Instead say",
+    "bannedTopics": "Banned topics",
+    "salesRoutingKeywords": "Always route to sales",
+    "neverGuess": "Never guess",
+    "neverGuessDesc": "If the bot isn't sure of a fact, it should say so instead of making one up.",
+    "extraRules": "Extra rules",
+    "extraRulesPlaceholder": "Any other freeform rule for the bot to follow",
+    "addRow": "Add",
+    "saved": "Guardrails saved",
+    "saveFailed": "Failed to save guardrails"
+  },
   "aiContexts": {
     "title": "AI Contexts",
     "backToChatbot": "Chatbot",

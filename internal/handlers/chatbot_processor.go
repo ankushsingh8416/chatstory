@@ -1164,6 +1164,17 @@ func (a *App) generateAIResponse(settings *models.ChatbotSettings, session *mode
 	// Build context from AIContext entries
 	contextData := a.buildAIContext(settings.OrganizationID, session, userMessage)
 
+	// Guardrails: a per-org, structured "what the bot can/can't say" policy
+	// (brand vocabulary, banned topics, sales-routing keywords, extra rules)
+	// configured via the Chatbot Settings > Guardrails UI, as an alternative
+	// to hand-writing these same rules into AI.SystemPrompt. Folded into the
+	// same contextData string so every provider's existing
+	// systemPrompt+contextData concatenation picks it up for free.
+	guardrails := models.ParseGuardrails(settings.Guardrails)
+	if block := buildGuardrailsBlock(guardrails); block != "" {
+		contextData = block + "\n\n" + contextData
+	}
+
 	var resp string
 	var err error
 	switch settings.AI.Provider {
@@ -1179,28 +1190,67 @@ func (a *App) generateAIResponse(settings *models.ChatbotSettings, session *mode
 	if err != nil {
 		return "", err
 	}
-	return applyMaxestatesVocabularyFixes(settings.OrganizationID, resp), nil
+	return applyGuardrailWordReplacements(guardrails, resp), nil
 }
 
-// maxestatesOrgID is Max Estates' organization — the brand-vocabulary rule
-// in its system prompt (section 1B) bans words like "BHK", but models don't
-// always follow it. This is a deterministic backstop for that one
-// recurring, easy-to-catch violation; everything else in the vocabulary
-// list is left to the prompt since most of those targets are "pick one of
-// these options" phrasing, not literal text to insert.
-var maxestatesOrgID = uuid.MustParse("afa50f99-bb35-483b-967f-4bc73c855d6e")
+// buildGuardrailsBlock renders an org's structured guardrails config into a
+// prompt-injectable instruction block. Returns "" when nothing is
+// configured, so an org with no guardrails sees no change to its prompt.
+func buildGuardrailsBlock(cfg models.GuardrailsConfig) string {
+	var b strings.Builder
+	wrote := false
+	header := func() {
+		if !wrote {
+			b.WriteString("## GUARDRAILS (must follow)\n\n")
+			wrote = true
+		}
+	}
+	if cfg.NeverGuess {
+		header()
+		b.WriteString("- Never guess or state an unconfirmed fact; if you're not sure, say so plainly and offer to connect the user with the team instead of filling the gap.\n")
+	}
+	if len(cfg.BannedTopics) > 0 {
+		header()
+		b.WriteString("- Do not discuss or answer questions about: " + strings.Join(cfg.BannedTopics, ", ") + ". Politely decline and redirect instead.\n")
+	}
+	if len(cfg.SalesRoutingKeywords) > 0 {
+		header()
+		b.WriteString("- If the user asks about any of these, don't answer directly — offer to connect them with the sales/support team instead: " + strings.Join(cfg.SalesRoutingKeywords, ", ") + ".\n")
+	}
+	if len(cfg.WordReplacements) > 0 {
+		header()
+		b.WriteString("- Brand vocabulary — always use the right-hand term instead of the left:")
+		for _, wr := range cfg.WordReplacements {
+			b.WriteString(" " + wr.From + " → " + wr.To + ";")
+		}
+		b.WriteString("\n")
+	}
+	if cfg.ExtraRules != "" {
+		header()
+		b.WriteString("- " + cfg.ExtraRules + "\n")
+	}
+	return b.String()
+}
 
-var (
-	bhkWithNumberRe = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*-?\s*bhk\b`)
-	bareBHKRe       = regexp.MustCompile(`(?i)\bbhk\b`)
-)
-
-func applyMaxestatesVocabularyFixes(orgID uuid.UUID, text string) string {
-	if orgID != maxestatesOrgID || text == "" {
+// applyGuardrailWordReplacements is a deterministic backstop for an org's
+// configured word-replacement list — models don't always follow a brand
+// vocabulary rule from prompt text alone (confirmed recurring issue: "BHK"
+// kept leaking through despite the prompt banning it). Only word
+// replacements get this treatment: they're literal and safe to
+// blanket-replace. Banned topics / sales-routing keywords stay soft LLM
+// guidance only (via buildGuardrailsBlock) — there's no safe regex for "is
+// this message about topic X".
+func applyGuardrailWordReplacements(cfg models.GuardrailsConfig, text string) string {
+	if text == "" {
 		return text
 	}
-	text = bhkWithNumberRe.ReplaceAllString(text, "$1 BR")
-	text = bareBHKRe.ReplaceAllString(text, "Bedroom/BR")
+	for _, wr := range cfg.WordReplacements {
+		if wr.From == "" {
+			continue
+		}
+		re := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(wr.From) + `\b`)
+		text = re.ReplaceAllString(text, wr.To)
+	}
 	return text
 }
 

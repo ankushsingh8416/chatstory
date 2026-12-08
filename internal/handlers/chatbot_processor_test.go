@@ -944,3 +944,42 @@ func TestSplitColumnList(t *testing.T) {
 // =============================================================================
 // evaluateExpression (package-level, not on App)
 // =============================================================================
+
+// =============================================================================
+// buildGuardrailsBlock / applyGuardrailWordReplacements
+// =============================================================================
+
+func TestBuildGuardrailsBlock(t *testing.T) {
+	assert.Equal(t, "", buildGuardrailsBlock(models.GuardrailsConfig{}), "empty config should render nothing")
+
+	block := buildGuardrailsBlock(models.GuardrailsConfig{
+		NeverGuess:           true,
+		BannedTopics:         []string{"layoffs", "lawsuits"},
+		SalesRoutingKeywords: []string{"discount", "price negotiation"},
+		WordReplacements: []models.GuardrailWordReplacement{
+			{From: "BHK", To: "Bedroom/BR"},
+		},
+		ExtraRules: "Always reply in English.",
+	})
+	assert.Contains(t, block, "## GUARDRAILS (must follow)")
+	assert.Contains(t, block, "Never guess")
+	assert.Contains(t, block, "layoffs, lawsuits")
+	assert.Contains(t, block, "discount, price negotiation")
+	assert.Contains(t, block, "BHK \u2192 Bedroom/BR")
+	assert.Contains(t, block, "Always reply in English.")
+}
+
+func TestApplyGuardrailWordReplacements(t *testing.T) {
+	cfg := models.GuardrailsConfig{
+		WordReplacements: []models.GuardrailWordReplacement{
+			{From: "BHK", To: "Bedroom/BR"},
+			{From: "", To: "should be skipped"},
+		},
+	}
+
+	assert.Equal(t, "", applyGuardrailWordReplacements(cfg, ""), "empty text is a no-op")
+	assert.Equal(t, "This is a 3 Bedroom/BR home", applyGuardrailWordReplacements(cfg, "This is a 3 BHK home"))
+	assert.Equal(t, "Bedroom/BR configurations available", applyGuardrailWordReplacements(cfg, "bhk configurations available"), "case-insensitive, whole word")
+	assert.Equal(t, "nothing to replace here", applyGuardrailWordReplacements(cfg, "nothing to replace here"))
+	assert.Equal(t, "unchanged text", applyGuardrailWordReplacements(models.GuardrailsConfig{}, "unchanged text"), "no guardrails configured is a no-op")
+}

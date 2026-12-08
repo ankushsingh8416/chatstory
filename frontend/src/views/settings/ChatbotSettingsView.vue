@@ -18,7 +18,7 @@ import MessageButtonsEditor from '@/components/shared/MessageButtonsEditor.vue'
 import type { ButtonConfig } from '@/types/flow-preview'
 import { validateWhatsAppButtons } from '@/lib/whatsappButtons'
 import { toast } from 'vue-sonner'
-import { Bot, Loader2, Brain, X, Clock, AlertTriangle, UserPlus, MessageSquare, Users } from 'lucide-vue-next'
+import { Bot, Loader2, Brain, X, Clock, AlertTriangle, UserPlus, MessageSquare, Users, ShieldAlert, Trash2, Plus } from 'lucide-vue-next'
 import { chatbotService } from '@/services/api'
 import { useUsersStore } from '@/stores/users'
 import { useAuthStore } from '@/stores/auth'
@@ -43,6 +43,7 @@ const agentsLogKey = ref(0)
 const hoursLogKey = ref(0)
 const slaLogKey = ref(0)
 const aiLogKey = ref(0)
+const guardrailsLogKey = ref(0)
 
 function refreshActivityLog(key: typeof messagesLogKey) {
   setTimeout(() => { key.value++ }, 500)
@@ -105,6 +106,35 @@ const aiSettings = ref({
 })
 
 const isAIEnabled = ref(false)
+
+// Guardrails: structured "what the bot can/can't say" policy — an
+// alternative to hand-writing these same rules into ai_system_prompt.
+const guardrailSettings = ref({
+  word_replacements: [] as { from: string; to: string }[],
+  banned_topics: [] as string[],
+  sales_routing_keywords: [] as string[],
+  never_guess: false,
+  extra_rules: ''
+})
+
+function addWordReplacement() {
+  guardrailSettings.value.word_replacements.push({ from: '', to: '' })
+}
+function removeWordReplacement(index: number) {
+  guardrailSettings.value.word_replacements.splice(index, 1)
+}
+function addBannedTopic() {
+  guardrailSettings.value.banned_topics.push('')
+}
+function removeBannedTopic(index: number) {
+  guardrailSettings.value.banned_topics.splice(index, 1)
+}
+function addSalesRoutingKeyword() {
+  guardrailSettings.value.sales_routing_keywords.push('')
+}
+function removeSalesRoutingKeyword(index: number) {
+  guardrailSettings.value.sales_routing_keywords.splice(index, 1)
+}
 
 const aiProviders = [
   { value: 'openai', label: 'OpenAI', models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'] },
@@ -210,6 +240,15 @@ onMounted(async () => {
         ai_model: chatbotData.settings.ai_model || '',
         ai_max_tokens: chatbotData.settings.ai_max_tokens || 500,
         ai_system_prompt: chatbotData.settings.ai_system_prompt || ''
+      }
+
+      const loadedGuardrails = chatbotData.settings.guardrails || {}
+      guardrailSettings.value = {
+        word_replacements: loadedGuardrails.word_replacements || [],
+        banned_topics: loadedGuardrails.banned_topics || [],
+        sales_routing_keywords: loadedGuardrails.sales_routing_keywords || [],
+        never_guess: loadedGuardrails.never_guess === true,
+        extra_rules: loadedGuardrails.extra_rules || ''
       }
 
       const slaEnabledValue = chatbotData.settings.sla_enabled === true
@@ -333,6 +372,21 @@ async function saveAISettings() {
   }
 }
 
+async function saveGuardrailSettings() {
+  isSubmitting.value = true
+  try {
+    await chatbotService.updateSettings({
+      guardrails: guardrailSettings.value
+    })
+    toast.success(t('guardrails.saved'))
+    refreshActivityLog(guardrailsLogKey)
+  } catch (error) {
+    toast.error(t('guardrails.saveFailed'))
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
 async function saveSLASettings() {
   isSubmitting.value = true
   try {
@@ -381,7 +435,7 @@ function removeEscalationUser(userId: string) {
     <ScrollArea class="flex-1">
       <div class="p-6 space-y-4 max-w-4xl mx-auto">
         <Tabs default-value="messages" class="w-full">
-          <TabsList class="grid w-full grid-cols-5 mb-6">
+          <TabsList class="grid w-full grid-cols-6 mb-6">
             <TabsTrigger value="messages">
               <MessageSquare class="h-4 w-4 mr-2" />
               {{ $t('chatbotSettings.messages') }}
@@ -401,6 +455,10 @@ function removeEscalationUser(userId: string) {
             <TabsTrigger value="ai">
               <Brain class="h-4 w-4 mr-2" />
               {{ $t('chatbotSettings.ai') }}
+            </TabsTrigger>
+            <TabsTrigger value="guardrails">
+              <ShieldAlert class="h-4 w-4 mr-2" />
+              {{ $t('guardrails.title') }}
             </TabsTrigger>
           </TabsList>
 
@@ -893,6 +951,113 @@ function removeEscalationUser(userId: string) {
             </Card>
             <div v-if="orgID" class="mt-4">
               <AuditLogPanel :key="aiLogKey" resource-type="settings.chatbot.ai" :resource-id="orgID" />
+            </div>
+          </TabsContent>
+
+          <!-- Guardrails Tab -->
+          <TabsContent value="guardrails">
+            <Card>
+              <CardHeader>
+                <CardTitle>{{ $t('guardrails.title') }}</CardTitle>
+                <CardDescription>{{ $t('guardrails.description') }}</CardDescription>
+              </CardHeader>
+              <CardContent class="space-y-6">
+                <!-- Word replacements -->
+                <div class="space-y-2">
+                  <Label>{{ $t('guardrails.wordReplacements') }}</Label>
+                  <div
+                    v-for="(wr, idx) in guardrailSettings.word_replacements"
+                    :key="idx"
+                    class="flex items-center gap-2"
+                  >
+                    <Input v-model="wr.from" :placeholder="$t('guardrails.sayThis') + '...'" />
+                    <Input v-model="wr.to" :placeholder="$t('guardrails.insteadSay') + '...'" />
+                    <Button variant="ghost" size="icon" @click="removeWordReplacement(idx)">
+                      <Trash2 class="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <Button variant="outline" size="sm" @click="addWordReplacement">
+                    <Plus class="h-4 w-4 mr-2" />
+                    {{ $t('guardrails.addRow') }}
+                  </Button>
+                </div>
+
+                <Separator />
+
+                <!-- Banned topics -->
+                <div class="space-y-2">
+                  <Label>{{ $t('guardrails.bannedTopics') }}</Label>
+                  <div
+                    v-for="(_, idx) in guardrailSettings.banned_topics"
+                    :key="idx"
+                    class="flex items-center gap-2"
+                  >
+                    <Input v-model="guardrailSettings.banned_topics[idx]" :placeholder="$t('guardrails.bannedTopics') + '...'" />
+                    <Button variant="ghost" size="icon" @click="removeBannedTopic(idx)">
+                      <Trash2 class="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <Button variant="outline" size="sm" @click="addBannedTopic">
+                    <Plus class="h-4 w-4 mr-2" />
+                    {{ $t('guardrails.addRow') }}
+                  </Button>
+                </div>
+
+                <Separator />
+
+                <!-- Sales routing keywords -->
+                <div class="space-y-2">
+                  <Label>{{ $t('guardrails.salesRoutingKeywords') }}</Label>
+                  <div
+                    v-for="(_, idx) in guardrailSettings.sales_routing_keywords"
+                    :key="idx"
+                    class="flex items-center gap-2"
+                  >
+                    <Input v-model="guardrailSettings.sales_routing_keywords[idx]" :placeholder="$t('guardrails.salesRoutingKeywords') + '...'" />
+                    <Button variant="ghost" size="icon" @click="removeSalesRoutingKeyword(idx)">
+                      <Trash2 class="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <Button variant="outline" size="sm" @click="addSalesRoutingKeyword">
+                    <Plus class="h-4 w-4 mr-2" />
+                    {{ $t('guardrails.addRow') }}
+                  </Button>
+                </div>
+
+                <Separator />
+
+                <!-- Never guess -->
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="font-medium">{{ $t('guardrails.neverGuess') }}</p>
+                    <p class="text-sm text-muted-foreground">{{ $t('guardrails.neverGuessDesc') }}</p>
+                  </div>
+                  <Switch
+                    :checked="guardrailSettings.never_guess"
+                    @update:checked="(val: boolean) => guardrailSettings.never_guess = val"
+                  />
+                </div>
+
+                <!-- Extra rules -->
+                <div class="space-y-2">
+                  <Label>{{ $t('guardrails.extraRules') }}</Label>
+                  <Textarea
+                    v-model="guardrailSettings.extra_rules"
+                    :placeholder="$t('guardrails.extraRulesPlaceholder') + '...'"
+                    :rows="3"
+                  />
+                </div>
+
+                <div class="flex justify-end pt-2">
+                  <Button @click="saveGuardrailSettings" :disabled="isSubmitting">
+                    <Loader2 v-if="isSubmitting" class="mr-2 h-4 w-4 animate-spin" />
+                    {{ $t('chatbotSettings.saveChanges') }}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+            <div v-if="orgID" class="mt-4">
+              <AuditLogPanel :key="guardrailsLogKey" resource-type="settings.chatbot.guardrails" :resource-id="orgID" />
             </div>
           </TabsContent>
         </Tabs>
