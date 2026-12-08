@@ -114,7 +114,8 @@ const guardrailSettings = ref({
   banned_topics: [] as string[],
   sales_routing_keywords: [] as string[],
   never_guess: false,
-  extra_rules: ''
+  extra_rules: '',
+  fact_check_enabled: false
 })
 
 function addWordReplacement() {
@@ -248,7 +249,8 @@ onMounted(async () => {
         banned_topics: loadedGuardrails.banned_topics || [],
         sales_routing_keywords: loadedGuardrails.sales_routing_keywords || [],
         never_guess: loadedGuardrails.never_guess === true,
-        extra_rules: loadedGuardrails.extra_rules || ''
+        extra_rules: loadedGuardrails.extra_rules || '',
+        fact_check_enabled: loadedGuardrails.fact_check_enabled === true
       }
 
       const slaEnabledValue = chatbotData.settings.sla_enabled === true
@@ -1035,6 +1037,18 @@ function removeEscalationUser(userId: string) {
                   <Switch
                     :checked="guardrailSettings.never_guess"
                     @update:checked="(val: boolean) => guardrailSettings.never_guess = val"
+                  />
+                </div>
+
+                <!-- Fact check -->
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="font-medium">{{ $t('guardrails.factCheck') }}</p>
+                    <p class="text-sm text-muted-foreground">{{ $t('guardrails.factCheckDesc') }}</p>
+                  </div>
+                  <Switch
+                    :checked="guardrailSettings.fact_check_enabled"
+                    @update:checked="(val: boolean) => guardrailSettings.fact_check_enabled = val"
                   />
                 </div>
 

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1000,4 +1001,50 @@ func TestDedupeCurrentTurn(t *testing.T) {
 	assert.Len(t, dedupeCurrentTurn(unrelated, "A different message"), 2, "only drops when the last entry actually matches the current turn")
 
 	assert.Empty(t, dedupeCurrentTurn(nil, "anything"), "empty history is a no-op")
+}
+
+func TestUnsupportedNumericClaims(t *testing.T) {
+	ctx := "Project Skyline: 3 BHK homes starting at ₹85 Lakh, 1450 sq ft."
+
+	assert.Empty(t, unsupportedNumericClaims(ctx, "Skyline has 3 BHK homes starting at 85 Lakh."), "claims present in context are supported")
+	assert.Empty(t, unsupportedNumericClaims(ctx, "It's a great place to live."), "no numeric claims means nothing to check")
+
+	unsupported := unsupportedNumericClaims(ctx, "Skyline also has a 4 BHK option at 1.2 Crore.")
+	assert.NotEmpty(t, unsupported, "4 BHK and 1.2 Crore do not appear in context")
+}
+
+func TestFactCheck(t *testing.T) {
+	ctx := "Project Skyline: 3 BHK homes starting at ₹85 Lakh."
+
+	noRegenerateCall := func(correction string) (string, error) {
+		t.Fatal("regenerate should not be called when the reply is already supported")
+		return "", nil
+	}
+	assert.Equal(t, "Skyline starts at 85 Lakh for 3 BHK.", factCheck(ctx, "Skyline starts at 85 Lakh for 3 BHK.", noRegenerateCall))
+
+	t.Run("retry succeeds", func(t *testing.T) {
+		calls := 0
+		result := factCheck(ctx, "Skyline has a 10 BHK penthouse for 9 Crore.", func(correction string) (string, error) {
+			calls++
+			assert.Contains(t, correction, "10 BHK")
+			return "Skyline starts at 85 Lakh for 3 BHK.", nil
+		})
+		assert.Equal(t, 1, calls)
+		assert.Equal(t, "Skyline starts at 85 Lakh for 3 BHK.", result)
+	})
+
+	t.Run("retry still unsupported falls back to honest message", func(t *testing.T) {
+		result := factCheck(ctx, "Skyline has a 10 BHK penthouse for 9 Crore.", func(correction string) (string, error) {
+			return "Actually it's 12 BHK for 11 Crore.", nil
+		})
+		assert.Equal(t, factCheckFallbackMessage, result)
+	})
+
+	t.Run("regenerate error keeps original reply", func(t *testing.T) {
+		original := "Skyline has a 10 BHK penthouse for 9 Crore."
+		result := factCheck(ctx, original, func(correction string) (string, error) {
+			return "", fmt.Errorf("provider down")
+		})
+		assert.Equal(t, original, result)
+	})
 }

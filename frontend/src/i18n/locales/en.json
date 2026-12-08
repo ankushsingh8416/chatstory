@@ -2163,6 +2163,8 @@
     "salesRoutingKeywords": "Always route to sales",
     "neverGuess": "Never guess",
     "neverGuessDesc": "If the bot isn't sure of a fact, it should say so instead of making one up.",
+    "factCheck": "Verify factual claims (recommended)",
+    "factCheckDesc": "Before sending, check that any price, BHK/bedroom count, area, or floor figure in the reply actually appears in the retrieved information. If not, the bot retries once, then gives an honest \"not confirmed\" answer instead of a guess.",
     "extraRules": "Extra rules",
     "extraRulesPlaceholder": "Any other freeform rule for the bot to follow",
     "addRow": "Add",

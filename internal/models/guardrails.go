@@ -19,6 +19,13 @@ type GuardrailsConfig struct {
 	SalesRoutingKeywords []string                   `json:"sales_routing_keywords"`
 	NeverGuess           bool                       `json:"never_guess"`
 	ExtraRules           string                     `json:"extra_rules"`
+	// FactCheckEnabled turns on a deterministic post-generation check: numeric
+	// claims (price, BHK/bedroom count, area, floors) in the AI's draft reply
+	// must appear in the retrieved context, or the reply is regenerated/
+	// replaced with an honest "not confirmed" message instead of a guess. Off
+	// by default — an admin opts in per org after confirming it doesn't
+	// over-trigger on their own KB's formatting.
+	FactCheckEnabled bool `json:"fact_check_enabled"`
 }
 
 // ParseGuardrails decodes the JSONB column into a typed config. A nil or

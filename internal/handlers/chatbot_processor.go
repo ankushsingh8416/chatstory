@@ -1175,22 +1175,91 @@ func (a *App) generateAIResponse(settings *models.ChatbotSettings, session *mode
 		contextData = block + "\n\n" + contextData
 	}
 
-	var resp string
-	var err error
-	switch settings.AI.Provider {
-	case models.AIProviderOpenAI:
-		resp, err = a.generateOpenAIResponse(settings, session, userMessage, contextData)
-	case models.AIProviderAnthropic:
-		resp, err = a.generateAnthropicResponse(settings, session, userMessage, contextData)
-	case models.AIProviderGoogle:
-		resp, err = a.generateGoogleResponse(settings, session, userMessage, contextData)
-	default:
-		return "", fmt.Errorf("unsupported AI provider: %s", settings.AI.Provider)
+	generate := func(ctx string) (string, error) {
+		switch settings.AI.Provider {
+		case models.AIProviderOpenAI:
+			return a.generateOpenAIResponse(settings, session, userMessage, ctx)
+		case models.AIProviderAnthropic:
+			return a.generateAnthropicResponse(settings, session, userMessage, ctx)
+		case models.AIProviderGoogle:
+			return a.generateGoogleResponse(settings, session, userMessage, ctx)
+		default:
+			return "", fmt.Errorf("unsupported AI provider: %s", settings.AI.Provider)
+		}
 	}
+
+	resp, err := generate(contextData)
 	if err != nil {
 		return "", err
 	}
+
+	if guardrails.FactCheckEnabled {
+		resp = factCheck(contextData, resp, func(correction string) (string, error) {
+			return generate(contextData + "\n\n" + correction)
+		})
+	}
+
 	return applyGuardrailWordReplacements(guardrails, resp), nil
+}
+
+// factCheckFallbackMessage is returned instead of a reply whose numeric
+// claims still can't be verified after one regeneration attempt — an honest
+// "don't know" beats a confident guess.
+const factCheckFallbackMessage = "I don't have a confirmed figure for that right now — let me connect you with our team so they can share the exact details."
+
+// unsupportedNumericClaims extracts price/BHK/area/floor figures from reply
+// and returns the ones whose digits don't appear anywhere in contextData.
+// This is a deliberately simple, deterministic check — not a full claim-to-
+// source attribution system — matching ponytail's "minimum that works":
+// catches the common case (model states a number nobody gave it) without an
+// LLM-judge call or per-entity conflict resolution.
+func unsupportedNumericClaims(contextData, reply string) []string {
+	var unsupported []string
+	seen := map[string]bool{}
+	for _, re := range factClaimPatterns {
+		for _, m := range re.FindAllString(reply, -1) {
+			key := strings.ToLower(strings.Join(strings.Fields(m), " "))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			digits := factDigitsRe.FindString(m)
+			if digits != "" && !strings.Contains(contextData, digits) {
+				unsupported = append(unsupported, m)
+			}
+		}
+	}
+	return unsupported
+}
+
+// factCheck verifies reply's numeric claims against contextData; if any are
+// unsupported, it asks regenerate once for a corrected answer, and falls
+// back to an honest "not confirmed" message if the retry still fabricates.
+func factCheck(contextData, reply string, regenerate func(correction string) (string, error)) string {
+	unsupported := unsupportedNumericClaims(contextData, reply)
+	if len(unsupported) == 0 {
+		return reply
+	}
+	correction := "IMPORTANT: your previous answer stated " + strings.Join(unsupported, ", ") +
+		" — none of these figures appear in the information above. Do not restate them; if you don't have a confirmed value, say so plainly instead of guessing."
+	retryReply, err := regenerate(correction)
+	if err != nil {
+		return reply
+	}
+	if len(unsupportedNumericClaims(contextData, retryReply)) == 0 {
+		return retryReply
+	}
+	return factCheckFallbackMessage
+}
+
+var factDigitsRe = regexp.MustCompile(`[\d,]*\d(?:\.\d+)?`)
+
+var factClaimPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:bhk|bedrooms?|bed\/?br)\b`),
+	regexp.MustCompile(`(?i)(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?\s*(?:lakh|lac|crore|cr)?`),
+	regexp.MustCompile(`(?i)\b[\d,]+(?:\.\d+)?\s*(?:lakh|lac|crore|cr)\b`),
+	regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:sq\.?\s?ft|sqft|square\s?feet|acres?)\b`),
+	regexp.MustCompile(`(?i)\b\d+\s*(?:floors?|storeys?)\b`),
 }
 
 // buildGuardrailsBlock renders an org's structured guardrails config into a
