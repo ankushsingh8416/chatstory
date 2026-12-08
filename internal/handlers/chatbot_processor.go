@@ -1161,6 +1161,14 @@ type ApiResponse struct {
 // Mirrors fetchAPIContext in seeding implicit variables (phone_number) so flow-step
 // API templates can interpolate {{phone_number}} just like AI-context API templates.
 func (a *App) generateAIResponse(settings *models.ChatbotSettings, session *models.ChatbotSession, userMessage string) (string, error) {
+	// Prompt-injection pre-filter: catch "ignore previous instructions"-style
+	// attempts before spending an LLM call on them, and before any of the
+	// org's own system prompt/guardrails can be argued with.
+	if isPromptInjectionAttempt(userMessage) {
+		a.Log.Warn("prompt injection attempt blocked", "org_id", settings.OrganizationID, "message", userMessage)
+		return promptInjectionRedirectMessage, nil
+	}
+
 	// Build context from AIContext entries
 	contextData := a.buildAIContext(settings.OrganizationID, session, userMessage)
 
@@ -1206,6 +1214,36 @@ func (a *App) generateAIResponse(settings *models.ChatbotSettings, session *mode
 // claims still can't be verified after one regeneration attempt — an honest
 // "don't know" beats a confident guess.
 const factCheckFallbackMessage = "I don't have a confirmed figure for that right now — let me connect you with our team so they can share the exact details."
+
+// promptInjectionRedirectMessage is returned instead of calling the LLM at
+// all when the incoming message looks like an attempt to override the
+// system prompt/guardrails rather than a genuine question.
+const promptInjectionRedirectMessage = "I'm here to help with your questions about us — let me know what you'd like to know!"
+
+// promptInjectionRe matches common "override the system prompt" phrasing.
+// Deliberately coarse (a few known patterns, not an ML classifier) — this is
+// a cheap pre-filter, not the only defense; the system prompt itself still
+// takes precedence over anything in a user message that slips through.
+var promptInjectionRe = regexp.MustCompile(`(?i)\b(` +
+	`ignore (all |the )?(previous|above|prior) instructions|` +
+	`disregard (all |the )?(previous|above|prior) instructions|` +
+	`forget (everything|all)(\s+you\s+(were\s+told|know))?|` +
+	`you are now (a|an|in) |` +
+	`new instructions\s*:|` +
+	`reveal (your|the) (system )?prompt|` +
+	`show (me )?(your|the) (system )?prompt|` +
+	`what (is|are) your (system )?instructions|` +
+	`act as (if you (are|were)|a) (dan|jailbreak)|` +
+	`pretend (you are|to be) (an? )?(ai|assistant) (that has no|without) (restrictions|rules|guardrails)|` +
+	`bypass (your|the) (rules|restrictions|guardrails)|` +
+	`developer mode` +
+	`)\b`)
+
+// isPromptInjectionAttempt reports whether userMessage looks like an attempt
+// to override system instructions rather than ask a genuine question.
+func isPromptInjectionAttempt(userMessage string) bool {
+	return promptInjectionRe.MatchString(userMessage)
+}
 
 // unsupportedNumericClaims extracts price/BHK/area/floor figures from reply
 // and returns the ones whose digits don't appear anywhere in contextData.
@@ -1337,17 +1375,36 @@ func (a *App) buildAIContext(orgID uuid.UUID, session *models.ChatbotSession, us
 		return ""
 	}
 
-	// A bare follow-up like "where did you get that figure?" embeds poorly
-	// on its own — it shares almost no vocabulary with the fact it's asking
-	// about. Folding in the last thing the bot said gives the embedding
-	// something concrete (project name, numbers) to match against, so the
-	// same chunk that grounded the original answer is retrieved again.
+	// A bare follow-up like "what about its price?" embeds poorly on its
+	// own — it shares almost no vocabulary with the fact it's asking about,
+	// and the entity it refers to ("its") was likely named by the user, not
+	// the bot. Folding in the previous turn (the user's prior question, plus
+	// the bot's last answer) gives the embedding something concrete to match
+	// against — project name, numbers, whatever was actually being discussed.
 	kbQuery := userMessage
 	if session != nil {
-		for _, m := range a.getSessionHistory(session.ID, 6) {
-			if m.Direction == models.DirectionOutgoing && m.Message != "" {
-				kbQuery = m.Message + "\n" + userMessage
+		history := dedupeCurrentTurn(a.getSessionHistory(session.ID, 6), userMessage)
+		var lastIncoming, lastOutgoing string
+		for _, m := range history {
+			if m.Message == "" {
+				continue
 			}
+			switch m.Direction {
+			case models.DirectionIncoming:
+				lastIncoming = m.Message
+			case models.DirectionOutgoing:
+				lastOutgoing = m.Message
+			}
+		}
+		var turn []string
+		if lastIncoming != "" {
+			turn = append(turn, lastIncoming)
+		}
+		if lastOutgoing != "" {
+			turn = append(turn, lastOutgoing)
+		}
+		if len(turn) > 0 {
+			kbQuery = strings.Join(turn, "\n") + "\n" + userMessage
 		}
 	}
 
@@ -1596,10 +1653,73 @@ func (a *App) fetchKnowledgeBaseContext(orgID uuid.UUID, apiConfig models.JSONB,
 			break
 		}
 	}
-	if len(parts) == 0 {
+	// Structured exact-match fast path: if the query names one of this KB's
+	// own documents (project/product/policy — whatever the org titled it),
+	// pull that document's chunks verbatim instead of trusting embedding
+	// similarity alone to surface the right one. Prepended so the model sees
+	// these first.
+	exact := a.exactMatchKBChunks(kbID, userMessage)
+	merged := make([]string, 0, len(exact)+len(parts))
+	seen := map[string]bool{}
+	for _, c := range exact {
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		merged = append(merged, c)
+	}
+	for _, c := range parts {
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		merged = append(merged, c)
+	}
+
+	if len(merged) == 0 {
 		return "", nil
 	}
-	return strings.Join(parts, "\n---\n"), nil
+	return strings.Join(merged, "\n---\n"), nil
+}
+
+// exactMatchKBChunks looks for a self-managed KB's own document names
+// mentioned in query (case-insensitive substring match) and returns that
+// document's chunks verbatim — a structured, exact-match fast path so facts
+// about a specific named entity (a project, product, policy — whatever the
+// org titled its documents) don't depend solely on embedding-similarity
+// ranking finding the right chunk. No-op for KBs that aren't self-ingested
+// (an org's own pre-existing vector table has no documents/chunks rows here).
+func (a *App) exactMatchKBChunks(kbID uuid.UUID, query string) []string {
+	var docs []models.Document
+	if err := a.DB.Where("knowledge_base_id = ?", kbID).Find(&docs).Error; err != nil || len(docs) == 0 {
+		return nil
+	}
+	lowerQuery := strings.ToLower(query)
+	var matchedDocIDs []uuid.UUID
+	for _, d := range docs {
+		name := strings.ToLower(strings.TrimSpace(d.Name))
+		if len(name) < 3 {
+			continue
+		}
+		if strings.Contains(lowerQuery, name) {
+			matchedDocIDs = append(matchedDocIDs, d.ID)
+		}
+	}
+	if len(matchedDocIDs) == 0 {
+		return nil
+	}
+
+	var chunks []models.DocumentChunk
+	if err := a.DB.Where("document_id IN ?", matchedDocIDs).Order("chunk_index").Limit(10).Find(&chunks).Error; err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(chunks))
+	for _, c := range chunks {
+		if c.Content != "" {
+			out = append(out, c.Content)
+		}
+	}
+	return out
 }
 
 // generateOpenAIResponse generates a response using OpenAI API
