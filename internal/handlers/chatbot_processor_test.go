@@ -983,3 +983,21 @@ func TestApplyGuardrailWordReplacements(t *testing.T) {
 	assert.Equal(t, "nothing to replace here", applyGuardrailWordReplacements(cfg, "nothing to replace here"))
 	assert.Equal(t, "unchanged text", applyGuardrailWordReplacements(models.GuardrailsConfig{}, "unchanged text"), "no guardrails configured is a no-op")
 }
+
+func TestDedupeCurrentTurn(t *testing.T) {
+	history := []models.ChatbotSessionMessage{
+		{Direction: models.DirectionOutgoing, Message: "Hi, how can I help?"},
+		{Direction: models.DirectionIncoming, Message: "What's the price?"},
+	}
+	deduped := dedupeCurrentTurn(history, "What's the price?")
+	assert.Len(t, deduped, 1, "trailing incoming message matching the current turn should be dropped")
+	assert.Equal(t, "Hi, how can I help?", deduped[0].Message)
+
+	unrelated := []models.ChatbotSessionMessage{
+		{Direction: models.DirectionOutgoing, Message: "Hi"},
+		{Direction: models.DirectionIncoming, Message: "Earlier question"},
+	}
+	assert.Len(t, dedupeCurrentTurn(unrelated, "A different message"), 2, "only drops when the last entry actually matches the current turn")
+
+	assert.Empty(t, dedupeCurrentTurn(nil, "anything"), "empty history is a no-op")
+}

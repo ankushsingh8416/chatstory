@@ -1417,7 +1417,10 @@ func (a *App) fetchKnowledgeBaseContext(orgID uuid.UUID, apiConfig models.JSONB,
 	if v, ok := apiConfig["top_k"].(float64); ok && v > 0 {
 		topK = int(v)
 	}
-	threshold := 0.0
+	// Default floor of 0.5: with no threshold, the top-topK chunks get
+	// injected as "relevant information" even on a sparse KB where nothing
+	// actually matches — the model then treats an unrelated chunk as fact.
+	threshold := 0.5
 	if v, ok := apiConfig["similarity_threshold"].(float64); ok {
 		threshold = v
 	}
@@ -1557,7 +1560,7 @@ func (a *App) generateOpenAIResponse(settings *models.ChatbotSettings, session *
 
 	// Add conversation history if enabled
 	if settings.AI.IncludeHistory && session != nil {
-		history := a.getSessionHistory(session.ID, settings.AI.HistoryLimit)
+		history := dedupeCurrentTurn(a.getSessionHistory(session.ID, settings.AI.HistoryLimit), userMessage)
 		for _, msg := range history {
 			role := "user"
 			if msg.Direction == models.DirectionOutgoing {
@@ -1644,7 +1647,7 @@ func (a *App) generateAnthropicResponse(settings *models.ChatbotSettings, sessio
 
 	// Add conversation history if enabled
 	if settings.AI.IncludeHistory && session != nil {
-		history := a.getSessionHistory(session.ID, settings.AI.HistoryLimit)
+		history := dedupeCurrentTurn(a.getSessionHistory(session.ID, settings.AI.HistoryLimit), userMessage)
 		for _, msg := range history {
 			role := "user"
 			if msg.Direction == models.DirectionOutgoing {
@@ -1749,7 +1752,7 @@ func (a *App) generateGoogleResponse(settings *models.ChatbotSettings, session *
 
 	// Add conversation history if enabled
 	if settings.AI.IncludeHistory && session != nil {
-		history := a.getSessionHistory(session.ID, settings.AI.HistoryLimit)
+		history := dedupeCurrentTurn(a.getSessionHistory(session.ID, settings.AI.HistoryLimit), userMessage)
 		for _, msg := range history {
 			role := "user"
 			if msg.Direction == models.DirectionOutgoing {
@@ -1850,6 +1853,20 @@ func (a *App) generateGoogleResponse(settings *models.ChatbotSettings, session *
 	}
 
 	return "", fmt.Errorf("no response from Google AI")
+}
+
+// dedupeCurrentTurn drops a trailing incoming history entry that's actually
+// the current turn, already persisted by logSessionMessage before the
+// provider call runs. Without this, every request sends userMessage twice —
+// once as the last history item, once as the final appended turn.
+func dedupeCurrentTurn(history []models.ChatbotSessionMessage, userMessage string) []models.ChatbotSessionMessage {
+	if n := len(history); n > 0 {
+		last := history[n-1]
+		if last.Direction == models.DirectionIncoming && last.Message == userMessage {
+			return history[:n-1]
+		}
+	}
+	return history
 }
 
 // getSessionHistory retrieves recent messages from the session

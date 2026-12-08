@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -345,6 +346,18 @@ func (a *App) WebhookHandler(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]string{"status": "ok"})
 }
 
+// contactLocks serializes processIncomingMessage per (phone_id, contact) so
+// two messages arriving close together from the same contact can't race on
+// the same ChatbotSession row (lost updates / clobbered session_data).
+// ponytail: unbounded map, fine at this scale; switch to an LRU or a
+// Redis-based lock if this ever runs across multiple app instances.
+var contactLocks sync.Map // map[string]*sync.Mutex
+
+func contactLock(key string) *sync.Mutex {
+	l, _ := contactLocks.LoadOrStore(key, &sync.Mutex{})
+	return l.(*sync.Mutex)
+}
+
 func (a *App) processIncomingMessage(phoneNumberID string, msg IncomingTextMessage, profileName string) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -371,6 +384,12 @@ func (a *App) processIncomingMessage(phoneNumberID string, msg IncomingTextMessa
 			return
 		}
 	}
+
+	// Serialize per-contact so a second message arriving moments after the
+	// first can't read/mutate the same session concurrently.
+	mu := contactLock(phoneNumberID + ":" + msg.From)
+	mu.Lock()
+	defer mu.Unlock()
 
 	// Process the message with chatbot logic
 	a.processIncomingMessageFull(phoneNumberID, msg, profileName)
